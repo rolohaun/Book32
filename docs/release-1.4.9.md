@@ -31,11 +31,10 @@ device.
   at full speed; the emulator skips drawing the frames the screen does not
   show, which cuts its work by about a third and the panel's by about half. The
   pause screen has a 30 fps / 60 fps button beside Resume.
-- **Inkade on the Sticky** rests while the panel is busy instead of spinning,
-  and skips drawing frames the panel will not show.
 - **Idle power on the Sticky and LILYGO.** Every app, not only the reader, now
   slows the processor to 80 MHz after 1.5 seconds without input (never while a
   game is playing), and the main loop rests between passes.
+  The Sticky's game display itself is unchanged from 1.4.8.
 
 ## Fixes
 

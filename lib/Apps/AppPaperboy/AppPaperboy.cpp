@@ -807,11 +807,9 @@ void AppPaperboy::run(void* argument) {
             // last one; on the free-running clock, the last to finish before
             // the display's next image deadline.
             bool shown = frame + 1 == due;
-            if (!synchronized) {
-                const int64_t deadline = app->_showDeadline.load();
-                const int64_t finish = coreStarted + app->_gamePeriodUs + app->_frameCostUs + 3000;
-                shown = deadline <= coreStarted || finish > deadline;
-            }
+            // The Sticky draws every frame, as in 1.4.8: skipping the ones its
+            // panel would not sample (tried for 1.4.9) came with heavy ghosting.
+            if (!synchronized) shown = true;
             if (!shown) {
                 if (inkConsoleFrameHidden(app->_buttons.load(), app->_nesVideo ? nullptr : app->_workFrame)) {
                     app->_emulationUs.fetch_add(esp_timer_get_time() - coreStarted);

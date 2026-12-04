@@ -67,15 +67,6 @@ void buildBlackPulseLut(uint8_t lut[105], uint8_t pulseFrames) {
 }
 }
 
-// BUSY falls when an update ends: the game and live drives sleep on this
-// instead of spinning on the pin, so the CPU idles while the panel drives.
-static SemaphoreHandle_t busyDone = nullptr;
-static void IRAM_ATTR busyFell() {
-    BaseType_t woken = pdFALSE;
-    if (busyDone) xSemaphoreGiveFromISR(busyDone, &woken);
-    if (woken) portYIELD_FROM_ISR();
-}
-
 StickyDisplay::StickyDisplay() : GFXcanvas1(800, 480), _panel(EP397_800x480) {
     _previousBuffer = static_cast<uint8_t*>(
         heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -94,10 +85,6 @@ void StickyDisplay::init(uint32_t, bool, uint16_t, bool) {
     SPI.begin(EPD_SCK, EPD_MISO, EPD_MOSI, EPD_CS);
     _panel.initIO(EPD_DC, EPD_RST, EPD_BUSY, EPD_CS, EPD_MOSI, EPD_SCK, 8000000);
     _panel.setBuffer(getBuffer());
-    if (!busyDone) {
-        busyDone = xSemaphoreCreateBinary();
-        attachInterrupt(digitalPinToInterrupt(EPD_BUSY), busyFell, FALLING);
-    }
     clearScreen();
 }
 
@@ -193,13 +180,10 @@ void StickyDisplay::gameUpdate() {
     gameCommand<0x20>();
 }
 
-// Sets the RAM window and address to write rows firstRow..lastRow of the game
-// window (write order: descending native y). By default, the whole window.
-void StickyDisplay::gameWindow(int firstRow, int lastRow) {
-    if (lastRow < 0) lastRow = GameViewport::WINDOW_ROWS - 1;
+// Sets the RAM window and address to the game window's first write row.
+void StickyDisplay::gameWindow() {
     const int x0 = GameViewport::nativeX(_gameRotation), x1 = x0 + GameViewport::H - 1;
-    const int top = GameViewport::nativeY0(_gameRotation) + GameViewport::WINDOW_ROWS - 1;
-    const int y1 = top - firstRow, y0 = top - lastRow;
+    const int y0 = GameViewport::nativeY0(_gameRotation), y1 = y0 + GameViewport::WINDOW_ROWS - 1;
     const uint8_t xRange[4] = {uint8_t(x0), uint8_t(x0 >> 8), uint8_t(x1), uint8_t(x1 >> 8)};
     const uint8_t yRange[4] = {uint8_t(y1), uint8_t(y1 >> 8), uint8_t(y0), uint8_t(y0 >> 8)};
     const uint8_t xStart[2] = {uint8_t(x0), uint8_t(x0 >> 8)};
@@ -214,8 +198,6 @@ void StickyDisplay::gameWindow(int firstRow, int lastRow) {
 bool StickyDisplay::gameWaitBusy() {
     const uint32_t start = millis();
     while (digitalRead(EPD_BUSY) == HIGH) {
-        // Sleep until BUSY falls; the timeout only re-checks the pin.
-        if (busyDone) xSemaphoreTake(busyDone, pdMS_TO_TICKS(4));
         if (millis() - start > 2000) {
             Serial.println("StickyDisplay: game update busy timeout");
             return false;
@@ -239,19 +221,10 @@ bool StickyDisplay::videoStart(bool gray) {
     gameCommandByte<0x3C>(0xC0);  // border floats during updates
     gameCommand<0x32>(lut, sizeof(lut));
     _gamePowered = false;
-    // The window's RAM is unknown after a refresh or live frames.
-    auto psram = [](size_t bytes) { return static_cast<uint8_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)); };
-    if (!_sentOld) _sentOld = psram(GAME_BYTES);
-    if (!_sentNew) _sentNew = psram(GAME_BYTES);
-    _sentValid = false;
     return true;
 }
 
-bool StickyDisplay::videoScan(const uint8_t* oldPlane, const uint8_t* newPlane, bool full) {
-    // Every scan sends the whole window. Sending only the changed rows (as
-    // InkBoy does) left this panel stuck busy on still pictures; `full` is
-    // kept for when that is understood.
-    (void)full;
+bool StickyDisplay::videoScan(const uint8_t* oldPlane, const uint8_t* newPlane) {
     gameWindow();
     gameCommand<0x26>(oldPlane, GAME_BYTES);
     gameWindow();

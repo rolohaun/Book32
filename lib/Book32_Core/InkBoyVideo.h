@@ -14,11 +14,7 @@ public:
     // Load the one-frame drive waveform (InkBoy: ~20 ms dithered, ~14 ms gray).
     virtual bool videoStart(bool gray) = 0;
     // Send both planes and run one update. False if it was not delivered.
-    // `full`: send the whole window. Otherwise a board may send only the rows
-    // that differ from what its RAM already holds (InkBoy). Scans that end
-    // drive (HOLD, pair follow-ups) are always full: pixels stay driven until
-    // they activate, so their upload time is part of the calibrated gray dose.
-    virtual bool videoScan(const uint8_t* oldPlane, const uint8_t* newPlane, bool full) = 0;
+    virtual bool videoScan(const uint8_t* oldPlane, const uint8_t* newPlane) = 0;
     // Analog supply off; RAM and waveform are kept.
     virtual void videoPowerOff() = 0;
 };
@@ -64,7 +60,7 @@ private:
     unsigned _costNext = 0;
     bool gray() const { return _settings.mode == InkBoyDrive::MODE_GRAYSCALE; }
     bool allocate();
-    bool scan(bool full);
+    bool scan();
     bool refreshDithered();
     bool refreshGray();
 };

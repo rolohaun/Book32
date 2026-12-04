@@ -80,17 +80,11 @@ private:
     template <uint8_t Command> void gameCommandByte(uint8_t value) { gameCommand<Command>(&value, 1); }
     template <uint8_t Value> void gameUpdate();
     void gameSend(uint8_t command, const uint8_t* data, size_t length);
-    void gameWindow(int firstRow = 0, int lastRow = -1);
+    void gameWindow();
     bool gameWaitBusy();
     // InkBoyPanel
     bool videoStart(bool gray) override;
-    bool videoScan(const uint8_t* oldPlane, const uint8_t* newPlane, bool full) override;
-    // What the controller's game-window RAM holds (old / new planes), so a
-    // drive scan sends only the rows that change. Invalid after anything
-    // else writes the RAM (a refresh, live frames): videoStart() clears it.
-    uint8_t* _sentOld = nullptr;
-    uint8_t* _sentNew = nullptr;
-    bool _sentValid = false;
+    bool videoScan(const uint8_t* oldPlane, const uint8_t* newPlane) override;
     void videoPowerOff() override;
 
     void flush();

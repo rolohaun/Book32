@@ -16,9 +16,16 @@ int main() {
 #else
     static_assert(SLEEP_CONFIG_VERSION == 3, "Book32 sleep on by default from v3");
 #endif
+#if defined(BOARD_SEEED_STICKY)
     assert(strcmp(SLEEP_MESSAGE_DEFAULT,"Press power to wake")==0);
     assert(!sleepMessageNeedsMigration(2,"Press power to wake"));
     assert(!sleepMessageNeedsMigration(3,"Press power to wake"));
+#else
+    // The Book32 has no power key: its old default is replaced.
+    assert(strcmp(SLEEP_MESSAGE_DEFAULT,"Press button to wake")==0);
+    assert(sleepMessageNeedsMigration(3,"Press power to wake"));
+    assert(!sleepMessageNeedsMigration(3,"Press button to wake"));
+#endif
     // No BOOT wake on these boards: the LILYGO default is always replaced.
     assert(sleepMessageNeedsMigration(2,"Press BOOT to wake"));
     assert(sleepMessageNeedsMigration(3,"Press BOOT to wake"));

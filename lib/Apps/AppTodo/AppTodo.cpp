@@ -155,7 +155,7 @@ void AppTodo::deleteTodo(int id) {
 
 void AppTodo::handleInput(InputAction action) {
     if (action == INPUT_NONE) return;
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     if (action == INPUT_BACK) { AppMgr::getInstance().switchTo(0); return; }
 #endif
 

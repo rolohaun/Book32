@@ -9,6 +9,7 @@ bool inkNesOpenGame(uint8_t* rom,size_t bytes);
 void inkNesCloseGame(void);
 // shades may be NULL when the caller uses the native image (no thumbnail work).
 bool inkNesFrame(uint16_t buttons,uint8_t* shades);
+bool inkNesFrameHidden(uint16_t buttons);
 bool inkNesImage(uint8_t* shades);
 // Borrowed 256x240 shade image; valid until the next core operation / close.
 // Call while holding the core lock, then publish a separately packed snapshot.

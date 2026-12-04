@@ -2,8 +2,10 @@
 #include "ArduboyGames.h"
 
 namespace ultrahop { void setup(); void loop(); }
+namespace inkclaim { void setup(); void loop(); }
 
 const ArduboyGame ARDUBOY_GAMES[ARDUBOY_GAME_COUNT] = {
     {"Ultra Hop", ultrahop::setup, ultrahop::loop},
+    {"Ink Claim", inkclaim::setup, inkclaim::loop},
 };
 #endif

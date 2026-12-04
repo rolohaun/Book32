@@ -1,14 +1,55 @@
 #include "LilygoDisplay.h"
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
 #include <Wire.h>
 #include <driver/gpio.h>
+#include <esp_idf_version.h>
+#if ESP_IDF_VERSION_MAJOR >= 5
+#include <esp_memory_utils.h>
+#else
 #include <soc/soc_memory_types.h>
+#endif
+#if BOOK32_HAS_INKBOY
 #include "GameViewport.h"
 #include "NesViewport.h"
 #include "GameVideoSelfTest.h"
+#endif
 #include "StickyGrayImage.h"
-namespace { constexpr uint8_t FRONTLIGHT_CHANNEL = 7; }
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#include "MetalioBoard.h"
+#endif
+namespace {
+constexpr uint8_t FRONTLIGHT_CHANNEL = 7;
+constexpr int NATIVE_PITCH_1BPP = LilygoLayout::PANEL_W / 8;
+constexpr size_t NATIVE_BYTES_1BPP = size_t(NATIVE_PITCH_1BPP) * LilygoLayout::PANEL_H;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+// Warm and cool strings at the vendor's 20 kHz / 10-bit PWM, capped at 10% duty
+// as the vendor firmware does; equal shares give the neutral (full) mix.
+constexpr uint32_t FRONTLIGHT_HZ = 20000;
+constexpr uint8_t FRONTLIGHT_BITS = 10;
+constexpr uint32_t FRONTLIGHT_MAX_DUTY = 1023 / 10;
+#endif
+}
 
+#if defined(BOARD_METALIO_EINK4_PLUS)
+void LilygoDisplay::init(uint32_t, bool, uint16_t, bool) {
+    _videoAvailable = false;
+    for (int pin : {PIN_FRONTLIGHT_COOL, PIN_FRONTLIGHT_WARM}) {
+        gpio_hold_dis(gpio_num_t(pin));
+        ledcAttach(pin, FRONTLIGHT_HZ, FRONTLIGHT_BITS);
+    }
+    setFrontlight(false);
+    // Rails first: the screen rail and the radio rail that feeds the TPS65185.
+    if (!MetalioBoard::begin()) {
+        Serial.println("Metalio board not answering; display disabled");
+        return;
+    }
+    _ready = _panel.initPanel(BB_PANEL_METALIO_PLUS) == BBEP_SUCCESS;
+    if (!_ready) Serial.println("Metalio panel init failed; display disabled");
+    if (_ready) _ready = _panel.setMode(BB_MODE_1BPP) == BBEP_SUCCESS;
+    setGrayPulses(StickyGrayImage::LILYGO_BLACKS, StickyGrayImage::LILYGO_WHITES);
+    if (_ready) clearScreen();
+}
+#else
 void LilygoDisplay::init(uint32_t, bool, uint16_t, bool) {
     _videoAvailable = gameVideoSelfTest();
     Serial.printf("Game video self-test (GB 3x, NES 2x, pulses, clipping, queued DMA, frame timing): %s\n",
@@ -36,17 +77,30 @@ void LilygoDisplay::init(uint32_t, bool, uint16_t, bool) {
     setGrayPulses(StickyGrayImage::LILYGO_BLACKS, StickyGrayImage::LILYGO_WHITES);
     if (_ready) clearScreen();
 }
+#endif
 
 void LilygoDisplay::copyCanvas(const uint8_t* canvas) {
     // Both buffers are MSB-first, native-landscape, white=1.
-    memset(_panel.currentBuffer(), 0xff, 960 * 540 / 8);
+    memset(_panel.currentBuffer(), 0xff, NATIVE_BYTES_1BPP);
     for (int y = 0; y < LilygoLayout::CANVAS_H; ++y)
-        memcpy(_panel.currentBuffer() + (y + LilygoLayout::INSET) * 120 + LilygoLayout::INSET / 8,
+        memcpy(_panel.currentBuffer() + (y + LilygoLayout::INSET) * NATIVE_PITCH_1BPP + LilygoLayout::INSET / 8,
                canvas + y * LilygoLayout::PITCH, LilygoLayout::PITCH);
+}
+
+namespace {
+// The parallel panel's line timing comes from the CPU (the S31 needs 320 MHz):
+// an update runs at the full clock even when the board idles slower between
+// updates (BatteryMgr), then the clock goes back.
+struct FullClock {
+    uint32_t was = getCpuFrequencyMhz();
+    FullClock() { if (was < CPU_FULL_SPEED_MHZ) setCpuFrequencyMhz(CPU_FULL_SPEED_MHZ); }
+    ~FullClock() { if (was < CPU_FULL_SPEED_MHZ) setCpuFrequencyMhz(was); }
+};
 }
 
 void LilygoDisplay::refresh(bool partial) {
     if (!_ready || !getBuffer() || !_panel.currentBuffer()) return;
+    FullClock clock;
     stopVideo();
     if (!_ready) return;
     copyCanvas(getBuffer());
@@ -56,7 +110,7 @@ void LilygoDisplay::refresh(bool partial) {
         // so this partial drives every pixel and clears the grays.
         _panel.backupPlane();
         uint8_t* reference = _panel.previousBuffer();
-        for (size_t i = 0; i < 960 * 540 / 8; ++i) reference[i] = ~reference[i];
+        for (size_t i = 0; i < NATIVE_BYTES_1BPP; ++i) reference[i] = ~reference[i];
     }
     _forceFull = false;
     int result = partial ? _panel.partialUpdate(_gaming)
@@ -127,7 +181,10 @@ bool LilygoDisplay::drawGrayCover(uint8_t* gray, int x, int y, int w, int h) {
         }
     }
     const uint32_t started = millis();
-    checkResult(_panel.fullUpdate(CLEAR_SLOW, false));
+    {
+        FullClock clock;
+        checkResult(_panel.fullUpdate(CLEAR_SLOW, false));
+    }
     _panel.setMode(BB_MODE_1BPP);
     // The previous-image buffer shares memory with the 4-bit frame.
     _forceFull = true;
@@ -155,9 +212,10 @@ bool LilygoDisplay::liveFrame(const uint8_t* frame) {
         // first frame drives every pixel (no flash), clearing the grays.
         _panel.backupPlane();
         uint8_t* reference = _panel.previousBuffer();
-        for (size_t i = 0; i < 960 * 540 / 8; ++i) reference[i] = ~reference[i];
+        for (size_t i = 0; i < NATIVE_BYTES_1BPP; ++i) reference[i] = ~reference[i];
         _liveBase = false;
     }
+    FullClock clock;
     checkResult(_panel.partialUpdate(true));
     return _ready;
 }
@@ -183,6 +241,11 @@ void LilygoDisplay::clearScreen(uint8_t value) {
 }
 
 void LilygoDisplay::setGameMode(bool active) {
+#if !BOOK32_HAS_INKBOY
+    _gaming = false;  // no Inkade video on this board
+    (void)active;
+    return;
+#endif
     stopVideo();
     if (!active) {
         free(_videoHistory); _videoHistory = nullptr;
@@ -191,10 +254,14 @@ void LilygoDisplay::setGameMode(bool active) {
     } else {
         // Permanent profile: Contrast's six pulses, without the experimental
         // settled boost or scan tail. App entry performs a clean/history reset.
+#if BOOK32_HAS_INKBOY
         _panel.setVideoPulses(6, false);
         _panel.setVideoScanTail(false);
+#endif
     }
+#if BOOK32_HAS_INKBOY
     _gaming = active;
+#endif
     // Start with normal-strength drive. One pass can leave changed pixels gray
     // even though the differential driver has marked them as fully updated.
     _panel.setPasses(4); // Normal UI and internal low-memory fallback.
@@ -205,17 +272,33 @@ void LilygoDisplay::hibernate() {
     stopVideo();
     if (_ready) _panel.einkPower(0);
     setFrontlight(false);
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // The board's power is cut after this; just leave both strings dark.
+    for (int pin : {PIN_FRONTLIGHT_COOL, PIN_FRONTLIGHT_WARM}) {
+        ledcDetach(pin);
+        pinMode(pin, OUTPUT);
+        digitalWrite(pin, LOW);
+    }
+}
+#else
     ledcDetachPin(PIN_FRONTLIGHT);
     pinMode(PIN_FRONTLIGHT, OUTPUT);
     digitalWrite(PIN_FRONTLIGHT, LOW);
     gpio_hold_en(gpio_num_t(PIN_FRONTLIGHT));
     gpio_deep_sleep_hold_en();
 }
+#endif
 
 void LilygoDisplay::setFrontlight(bool on) {
     // PWM is independent of panel refresh and does not disturb game video.
     _frontlightOn = on;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    const uint32_t duty = on ? (_brightness * FRONTLIGHT_MAX_DUTY + 50) / 100 : 0;
+    ledcWrite(PIN_FRONTLIGHT_COOL, duty);
+    ledcWrite(PIN_FRONTLIGHT_WARM, duty);
+#else
     ledcWrite(FRONTLIGHT_CHANNEL, on ? (_brightness * 255 + 50) / 100 : 0);
+#endif
 }
 
 void LilygoDisplay::setBrightness(uint8_t percent) {
@@ -224,19 +307,25 @@ void LilygoDisplay::setBrightness(uint8_t percent) {
 }
 
 void LilygoDisplay::stopVideo() {
+#if BOOK32_HAS_INKBOY
     if (_videoRunning && _ready) checkResult(_panel.videoNeutral());
+#endif
     _videoRunning = false;
     _videoReset = true;
 }
 
 void LilygoDisplay::copyRegion(const BB_RECT& rect) {
     for (int y = rect.y; y < rect.y + rect.h; ++y)
-        memcpy(_panel.currentBuffer() + y * (960 / 8) + rect.x / 8,
+        memcpy(_panel.currentBuffer() + y * NATIVE_PITCH_1BPP + rect.x / 8,
                getBuffer() + (y - LilygoLayout::INSET) * LilygoLayout::PITCH +
                (rect.x - LilygoLayout::INSET) / 8, rect.w / 8);
 }
 
 bool LilygoDisplay::refreshGame(bool clean, bool smooth) {
+#if !BOOK32_HAS_INKBOY
+    (void)clean; (void)smooth;
+    return false;
+#else
     if (!_ready || !_gaming || !_gameImage || !getBuffer() || !_panel.currentBuffer()) return false;
     if (smooth && !_videoAvailable) return false;
     const uint8_t rotation = getRotation();
@@ -296,6 +385,7 @@ bool LilygoDisplay::refreshGame(bool clean, bool smooth) {
         checkResult(_panel.partialUpdate(true, rect.y, rect.y + rect.h - 1));
     }
     return _ready;
+#endif
 }
 
 #endif

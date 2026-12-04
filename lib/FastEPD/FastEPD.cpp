@@ -36,7 +36,12 @@
 #include "InkDeckVideoPulse.h"
 #include "InkDeckQueuedVideo.h"
 #include "InkDeckNesVideo.h"
+#include <esp_idf_version.h>
+#if ESP_IDF_VERSION_MAJOR >= 5
+#include <esp_memory_utils.h>
+#else
 #include <soc/soc_memory_types.h>
+#endif
 #endif
 
 //#pragma GCC optimize("O2")

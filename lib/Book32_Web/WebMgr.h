@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include "Config.h"
+#include <atomic>
 
 class AsyncWebServer; // Forward declaration
 class AsyncWebServerRequest; // Forward declaration
@@ -29,6 +30,14 @@ private:
     AsyncWebServer* server; // Pointer instead of object
     bool _initialized = false;
     bool _endpointsConfigured = false;
+
+    // A book's chapter list for the web page. The reader saves it when a book
+    // opens; for a book never opened, update() opens it on the main loop
+    // (seconds: too long for the web server's task) while the page polls.
+    enum : uint8_t { CHAPTERS_IDLE, CHAPTERS_PENDING, CHAPTERS_READY };
+    std::atomic<uint8_t> _chapterState{CHAPTERS_IDLE};
+    String _chapterFile;   // written by the web task only while not PENDING
+    String _chapterJson;   // written by the main loop only while PENDING
     
     void setupEndpoints();
     // Handlers need full type in cpp, so keeping signature here implies we need *AsyncWebServerRequest in cpp

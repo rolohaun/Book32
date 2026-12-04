@@ -85,7 +85,7 @@ DisplayMgr& DisplayMgr::getInstance() {
 
 void DisplayMgr::init() {
     // For ESP32-S3 we must initialize SPI with custom pins before display.init
-#if !defined(BOARD_LILYGO_T5S3_PRO)
+#if !BOOK32_PARALLEL_EPD
     SPI.begin(EPD_SCK, EPD_MISO, EPD_MOSI, EPD_CS);
 #endif
 #if !BOOK32_HAS_TOUCH
@@ -125,7 +125,7 @@ void DisplayMgr::setRotation(int rotation) {
 
 bool DisplayMgr::mapNativeTouchToScreen(uint16_t nativeX, uint16_t nativeY,
                                         uint16_t& screenX, uint16_t& screenY) const {
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     return LilygoLayout::mapTouch(nativeX, nativeY, _rotation, screenX, screenY);
 #else
     // Native panel coordinates are 800x480. These transformations mirror

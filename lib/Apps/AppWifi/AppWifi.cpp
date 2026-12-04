@@ -33,7 +33,7 @@ constexpr int SETTINGS_CARD_HEIGHT = 74;
 constexpr int SETTINGS_HOME_ROWS = 7;
 constexpr unsigned long CONNECT_TIMEOUT_MS = 20000;
 // Reading Display rows: text size and footer, then PDF and comic options.
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
 constexpr int READER_DISPLAY_ROWS = 7;  // + page order, grayscale pages, zoomed view
 #elif BOOK32_HAS_PAGE_BOOKS
 constexpr int READER_DISPLAY_ROWS = 5;  // + page order
@@ -258,7 +258,7 @@ void AppWifi::saveReaderSettings() {
 #if BOOK32_HAS_PAGE_BOOKS
     doc["mangaRightToLeft"] = _mangaRightToLeft;
 #endif
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     doc["grayPages"] = _grayPages;
     doc["grayZoom"] = _grayZoom;
 #endif
@@ -403,7 +403,7 @@ void AppWifi::appendKey(char key) {
 }
 
 void AppWifi::handleTouch(uint16_t x, uint16_t y) {
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     if (_view == LIGHT_BUTTONS) {
         if (y >= 55 && y < 112) { showSettingsHome(); return; }
         if (y < SETTINGS_TOP) return;
@@ -469,7 +469,7 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
             SoundMgr::getInstance().beep();
             showReaderDisplay();
         } else if (row == 4) {
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
             _view = LIGHT_BUTTONS;
             _status = "Tap to cycle each setting";
 #else
@@ -778,11 +778,11 @@ void AppWifi::drawSettingsHome() {
         drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 2,
                         "Sleep screen", _sleepScreen == SleepScreen::COVER_ONLY ? String("Book cover only") :
                                         _sleepScreen == SleepScreen::COVER_AND_MESSAGE ? String("Book cover and message") :
-                                        "Message: " + _sleepMessage);
+                                        _sleepMessage.length() ? String("Message: " + _sleepMessage) : String("Blank screen"));
         drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 3,
                         "Reading display", readerDisplayValue);
         drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 4,
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
                         "Light & buttons", "Brightness and button actions");
 #else
                         "Touch sounds", _soundEnabled ? "On" : "Off");
@@ -802,7 +802,7 @@ void AppWifi::drawSettingsHome() {
 }
 
 void AppWifi::drawLightButtons() {
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     auto& d = DisplayMgr::getInstance().getDisplay();
     auto& font = FontMgr::getInstance();
     auto& controls = LilygoControls::instance();
@@ -855,7 +855,7 @@ void AppWifi::drawReaderDisplay() {
         drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 4,
                         "Manga page order", _mangaRightToLeft ? "Right to left (manga)" : "Left to right");
 #endif
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
         drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 5,
                         "Grayscale pages", _grayPages ? "On - 16 grays, full refresh" : "Off - faster, dithered");
         drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 6,
@@ -964,7 +964,7 @@ void AppWifi::drawSleepScreen() {
         drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 0,
                         "While asleep, show", sleepScreenLabel(_sleepScreen));
         drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 1,
-                        "Sleep message", _sleepMessage);
+                        "Sleep message", _sleepMessage.length() ? _sleepMessage : String("None (blank)"));
         fontMgr.drawTextCentered(display, "Tap to switch: cover and message, cover, message", 760,
                                  FONT_SIZE_SMALL, GxEPD_BLACK);
     } while (display.nextPage());

@@ -10,6 +10,7 @@ typedef bool (*InkRomRead)(void* context, size_t offset, uint8_t* out, size_t by
 bool inkGameOpenBanked(const uint8_t* header, size_t bytes, InkRomRead read, void* context);
 void inkGameClose(void);
 bool inkGameFrame(uint8_t buttons, uint8_t* shades);
+bool inkGameFrameHidden(uint8_t buttons);
 uint8_t* inkGameRam(size_t* size);
 bool inkGameDirty(void);
 void inkGameSaved(void);

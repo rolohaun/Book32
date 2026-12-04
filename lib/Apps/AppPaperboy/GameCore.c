@@ -157,10 +157,24 @@ static void tickRtc(void) {
 bool inkGameFrame(uint8_t buttons, uint8_t* shades) {
     if (!core || !shades || setjmp(failure)) return false;
     core->direct.joypad = ~buttons;
+    core->direct.frame_skip = 0;
     tickRtc();
     if (core->is_cgb_mode) gb_run_frame__cgb(core);
     else gb_run_frame__dmg(core);
     return inkGameImage(shades);
+}
+// A frame the screen will not show: the game, timers and sound advance as
+// usual, but the picture is not drawn (CrankBoy's frame skip replays each
+// line's timing from the last drawn frame).
+bool inkGameFrameHidden(uint8_t buttons) {
+    if (!core || setjmp(failure)) { if (core) core->direct.frame_skip = 0; return false; }
+    core->direct.joypad = ~buttons;
+    tickRtc();
+    core->direct.frame_skip = 1;
+    if (core->is_cgb_mode) gb_run_frame__cgb(core);
+    else gb_run_frame__dmg(core);
+    core->direct.frame_skip = 0;
+    return true;
 }
 bool inkGameImage(uint8_t* shades) {
     if (!core || !shades) return false;

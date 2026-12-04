@@ -15,6 +15,9 @@ int inkArduboyFind(const char* path);  // -1 when no built-in game has it
 static inline int inkArduboyFind(const char* path) { (void)path; return -1; }  // Inkade boards only
 #endif
 bool inkArduboyOpen(unsigned index);
+// A game uploaded as an Intel HEX file, run on the ATmega32U4 emulator.
+bool inkArduboyOpenHex(const uint8_t* hex, size_t bytes);
+const char* inkArduboyError(void);  // why the last open failed
 void inkArduboyClose(void);
 // Runs one game frame. Inkade buttons (Game Boy bits): A jumps as the
 // Arduboy's B (right-hand) button and B is the Arduboy's A. Writes the
@@ -22,6 +25,7 @@ void inkArduboyClose(void);
 // Game Boy frame `shades`.
 bool inkArduboyFrame(uint16_t buttons, uint8_t* shades);
 bool inkArduboyImage(uint8_t* shades);
+void inkArduboyPixels(uint8_t* out);  // the 128x64 screen, one byte a pixel, 1 lit
 uint8_t* inkArduboyRam(size_t* bytes);  // the 1 KB EEPROM
 unsigned inkArduboyPeriod(void);
 unsigned inkArduboyToneHz(void);  // the beeper's note now, 0 when silent

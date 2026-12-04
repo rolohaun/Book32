@@ -29,6 +29,10 @@ public:
     // Apply the reader font family. Only the reader acts on this hook.
     virtual void applyFontFamily(bool useOpenSans) {}
 
+    // False while the app needs the full CPU clock and a fast main loop even
+    // without input (a game playing). Idle apps drop to 80 MHz (touch boards).
+    virtual bool allowsIdleCpu() { return true; }
+
     // Metadata
     virtual const char* getName() = 0;
     // Returns font icon char (if using font) or empty

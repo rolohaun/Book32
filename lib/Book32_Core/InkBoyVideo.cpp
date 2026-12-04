@@ -108,7 +108,7 @@ void InkBoyVideo::waitSlot(int64_t imageDeadline) {
     }
 }
 
-bool InkBoyVideo::scan() { return _panel->videoScan(_oldPlane, _newPlane); }
+bool InkBoyVideo::scan(bool full) { return _panel->videoScan(_oldPlane, _newPlane, full); }
 
 bool InkBoyVideo::refresh() {
     if (!_panel || !_image) return _panel != nullptr;
@@ -124,7 +124,7 @@ bool InkBoyVideo::refreshDithered() {
     const unsigned driven = _counters->prepare(_image, _settings.blackPulses, _settings.whitePulses,
                                                _maskBlack, _maskWhite);
     panelMasksToPlanes(_maskBlack, _maskWhite, _newPlane, _oldPlane);
-    if (!scan()) return false;
+    if (!scan(driven == 0)) return false;  // the all-HOLD ending goes in full
     _counters->complete(_maskBlack, _maskWhite);
     // Keep a successor pending until an all-HOLD mask is delivered.
     _holdEndPending = driven != 0;
@@ -145,14 +145,14 @@ bool InkBoyVideo::refreshGray() {
                                              immediate ? _followWhite : nullptr, _settings.holds);
     if (!_grayPlan->pending && !_holdEndPending) return true;
     masksToPlanes(_maskBlack, _maskWhite, _newPlane, _oldPlane);
-    if (!scan()) return false;
+    if (!scan(driven == 0)) return false;  // the all-HOLD ending goes in full
     unsigned followDriven = 0;
     bool error = false;
     if (immediate && driven) {
         // The follow-up scan right behind the drive scan.
         for (int i = 0; i < MASK_BYTES; ++i) followDriven += __builtin_popcount(unsigned(_followBlack[i] | _followWhite[i]));
         masksToPlanes(_followBlack, _followWhite, _newPlane, _oldPlane);
-        error = !scan();
+        error = !scan(true);  // ends the drive scan's dose: always full
     }
     if (!error && followDriven) _grayPlan->complete(_maskBlack, _maskWhite, _followBlack, _followWhite);
     else _grayPlan->complete(_maskBlack, _maskWhite);

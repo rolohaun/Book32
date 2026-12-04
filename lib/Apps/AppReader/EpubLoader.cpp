@@ -729,6 +729,22 @@ void EpubLoader::close() {
 String EpubLoader::getTitle() { return bookTitle; }
 int EpubLoader::getChapterCount() { return spine.size(); }
 
+std::vector<std::pair<int, String>> EpubLoader::getTableOfContents() const {
+    std::vector<std::pair<int, String>> chapters;
+    std::vector<bool> listed(spine.size(), false);
+    for (const TocEntry& entry : toc) {
+        const int index = entry.spineIndex;
+        if (index < 0 || index >= static_cast<int>(spine.size()) || listed[index]) continue;
+        listed[index] = true;
+        String title = entry.title;
+        title.trim();
+        chapters.emplace_back(index, title.length() ? title : "Chapter " + String(index + 1));
+    }
+    std::stable_sort(chapters.begin(), chapters.end(),
+                     [](const std::pair<int, String>& a, const std::pair<int, String>& b) { return a.first < b.first; });
+    return chapters;
+}
+
 String EpubLoader::getChapterTitle(int index) const {
     if (index < 0 || index >= static_cast<int>(spine.size())) return "";
     const int tocIndex = spine[index].tocIndex;

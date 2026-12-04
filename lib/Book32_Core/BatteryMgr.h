@@ -47,6 +47,7 @@ public:
     // Draws the sleep cover without sleeping (serial "cover", for tuning).
     bool previewSleepCover() { return _coverRenderer && _coverRenderer("Press BOOT to wake"); }
     void setReaderActive(bool active);    // Enables reader-only idle CPU scaling
+    bool cpuReduced() const { return _cpuReduced; }  // idling at 80 MHz
 
     // Keep the CPU at full speed while long network work runs on another task
     // (an HTTPS handshake at 80 MHz can starve the idle task long enough to

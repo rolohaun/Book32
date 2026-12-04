@@ -6,6 +6,118 @@
 #include "Config.h"
 #include <Wire.h>
 
+#if defined(BOARD_METALIO_EINK4_PLUS)
+// Metalio E-INK4 Plus: FT6336U at 0x38 on the shared bus, polled (it sends the
+// same 0x02 point frame as the CST816S). Its reset is on the expander and is
+// released by MetalioBoard::begin(). The digitizer is portrait (684 x 1216 raw)
+// on the landscape panel; the HOME / PREV / NEXT bezel keys report as contacts
+// below the glass, around raw y = 1600.
+namespace {
+constexpr uint8_t FT6336_ADDRESS = 0x38;
+constexpr uint16_t RAW_W = PANEL_HEIGHT, RAW_H = PANEL_WIDTH;  // 684 x 1216
+uint8_t bezelKeyAt(uint16_t rawX) { return rawX < 150 ? 1 : rawX < 250 ? 2 : 3; }  // home, prev, next
+}
+
+void StickyTouch::resetWithInterruptLevel(uint8_t) {}
+
+bool StickyTouch::probe() {
+    Wire.beginTransmission(FT6336_ADDRESS);
+    if (Wire.endTransmission() != 0) return false;
+    _address = FT6336_ADDRESS;
+    return true;
+}
+
+bool StickyTouch::begin() {
+    _address = 0;
+    _homeKeyDown = false;
+    _bezelKey = 0;
+    _bezelPending = 0;
+    pinMode(TOUCH_INT, INPUT_PULLUP);
+    // The FT6336U may not answer until it has finished starting; retry briefly.
+    for (int attempt = 0; attempt < 5 && !probe(); ++attempt) delay(20);
+    if (_address) writeRegister(0xA4, 0);  // polling mode, as the vendor firmware
+    if (_address) Serial.println("Metalio touch: FT6336U ready at 0x38");
+    else Serial.println("Metalio touch: FT6336U not found");
+    return _address != 0;
+}
+
+void StickyTouch::stop() {
+    if (_address) writeRegister(0xA5, 0x03);  // hibernate; the board powers off next
+    _address = 0;
+}
+
+bool StickyTouch::readRegister(uint16_t reg, uint8_t* data, uint8_t length) {
+    if (!_address) return false;
+    Wire.beginTransmission(_address);
+    Wire.write(static_cast<uint8_t>(reg));
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom(_address, length, static_cast<uint8_t>(true)) != length) {
+        while (Wire.available()) Wire.read();
+        return false;
+    }
+    for (uint8_t i = 0; i < length; ++i) data[i] = Wire.read();
+    return true;
+}
+
+bool StickyTouch::writeRegister(uint16_t reg, uint8_t value) {
+    if (!_address) return false;
+    Wire.beginTransmission(_address);
+    Wire.write(static_cast<uint8_t>(reg));
+    Wire.write(value);
+    return Wire.endTransmission() == 0;
+}
+
+uint8_t StickyTouch::takeBezelPress() {
+    const uint8_t key = _bezelPending;
+    _bezelPending = 0;
+    return key;
+}
+
+bool StickyTouch::readPoints(uint16_t* x, uint16_t* y, uint8_t& count, bool& homePressed) {
+    homePressed = false;
+    count = 0;
+    // TD_STATUS, then two 6-byte points: XH (event in 7:6), XL, YH (id in 7:4), YL, weight, area.
+    uint8_t frame[13];
+    if (!readRegister(0x02, frame, sizeof(frame))) return false;
+    const uint8_t reported = frame[0] & 0x0F;
+    if (reported > 2) return false;  // not a valid frame
+    uint8_t key = 0;
+    for (uint8_t i = 0; i < reported; ++i) {
+        const uint8_t* p = frame + 1 + i * 6;
+        if ((p[0] >> 6) == 1) continue;  // lift-up event
+        const uint16_t rawX = ((p[0] & 0x0F) << 8) | p[1];
+        const uint16_t rawY = ((p[2] & 0x0F) << 8) | p[3];
+        if (rawY >= RAW_H) {  // below the glass: a bezel key
+            if (!key) key = bezelKeyAt(rawX);
+            continue;
+        }
+        if (rawX >= RAW_W) continue;
+        x[count] = rawY;
+        y[count] = RAW_W - 1 - rawX;
+        ++count;
+    }
+    // Keys act once per press, and a key press is never also a screen tap.
+    if (key && key != _bezelKey) {
+        if (key == 1) homePressed = true;
+        else _bezelPending = key;
+    }
+    _bezelKey = key;
+    _homeKeyDown = key == 1;
+    if (key) count = 0;
+    return true;
+}
+
+bool StickyTouch::readFrame(bool& touching, uint16_t& nativeX, uint16_t& nativeY) {
+    uint16_t xs[2], ys[2];
+    uint8_t count = 0;
+    bool home = false;
+    if (!readPoints(xs, ys, count, home)) return false;
+    touching = count > 0;
+    if (touching) { nativeX = xs[0]; nativeY = ys[0]; }
+    return true;
+}
+#else
+
 void StickyTouch::resetWithInterruptLevel(uint8_t level) {
     pinMode(TOUCH_INT, OUTPUT);
     pinMode(TOUCH_RST, OUTPUT);
@@ -134,7 +246,7 @@ bool StickyTouch::readFrame(bool& touching, uint16_t& nativeX, uint16_t& nativeY
     return valid;
 }
 
-#if BOOK32_HAS_INKBOY
+#if BOOK32_HAS_MULTITOUCH
 bool StickyTouch::readPoints(uint16_t* x, uint16_t* y, uint8_t& count, bool& homePressed) {
     homePressed = false;
     uint8_t status = 0;
@@ -176,5 +288,6 @@ bool StickyTouch::readPoints(uint16_t* x, uint16_t* y, uint8_t& count, bool& hom
     return true;
 }
 #endif
+#endif  // BOARD_METALIO_EINK4_PLUS
 
 #endif

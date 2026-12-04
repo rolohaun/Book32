@@ -1,5 +1,5 @@
 #include "LilygoControls.h"
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
 #include <Preferences.h>
 #include "DisplayMgr.h"
 

@@ -7,6 +7,7 @@ extern "C" {
 bool inkConsoleOpen(InkSystem system,uint8_t* rom,size_t bytes,InkRomRead read,void* context);
 void inkConsoleClose(void);
 bool inkConsoleFrame(uint16_t buttons,uint8_t* shades);
+bool inkConsoleFrameHidden(uint16_t buttons,uint8_t* shades);
 bool inkConsoleImage(uint8_t* shades);
 bool inkConsoleRestart(void);
 uint8_t* inkConsoleRam(size_t* size);

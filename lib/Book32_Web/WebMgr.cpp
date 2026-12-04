@@ -13,6 +13,7 @@
 #include "../Book32_Update/GitHubMgr.h"
 #include "../Book32_Core/BatteryMgr.h"
 #include "../Apps/AppTodo/AppTodo.h"
+#include "../Apps/AppReader/ReaderChapters.h"
 #include "../Book32_Core/AppMgr.h"
 #include "../Book32_Core/DisplayMgr.h"
 #include "../Book32_Core/SoundMgr.h"
@@ -145,7 +146,7 @@ static bool partitionLooksBlank(const esp_partition_t* partition) {
     if (!partition) return false;
 
     uint8_t buffer[256];
-    size_t bytesToCheck = min((size_t)4096, partition->size);
+    size_t bytesToCheck = min((size_t)4096, (size_t)partition->size);
     for (size_t offset = 0; offset < bytesToCheck; offset += sizeof(buffer)) {
         size_t readLen = min(sizeof(buffer), bytesToCheck - offset);
         if (esp_partition_read(partition, offset, buffer, readLen) != ESP_OK) {
@@ -342,6 +343,14 @@ void WebMgr::update() {
                 break;
             }
         }
+    }
+
+    // Build a chapter list the web page asked for (see /api/chapters).
+    if (_chapterState.load() == CHAPTERS_PENDING) {
+        String json;
+        ReaderChapters::buildList(_chapterFile, json);
+        _chapterJson = json;
+        _chapterState.store(CHAPTERS_READY);
     }
 
     // Check if OTA was requested from web UI
@@ -568,7 +577,7 @@ void WebMgr::setupEndpoints() {
         doc["romUpload"] = AppSelection::getInstance().enabled(AppSelection::INKADE);
         doc["romMaxBytes"] = INK_ROM_MAX_BYTES;
 #endif
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
         doc["lilygoControls"] = true;
 #endif
 #if BOOK32_HAS_PAGE_BOOKS
@@ -736,6 +745,51 @@ void WebMgr::setupEndpoints() {
     );
 
     // API: Delete Book from EbookFS
+    // API: a book's chapters. Answered at once from the list the reader saved;
+    // otherwise queued for the main loop (202) and the page polls.
+    server->on("/api/chapters", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        if (!request->hasParam("file")) {
+            request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Missing book\"}");
+            return;
+        }
+        const String file = request->getParam("file")->value();
+        if (!file.endsWith(".epub") || file.indexOf('/') >= 0 || file.indexOf("..") >= 0) {
+            request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Chapters are only available for EPUB books\"}");
+            return;
+        }
+        String json;
+        if (ReaderChapters::savedList(file, json)) {
+            request->send(200, "application/json", json);
+            return;
+        }
+        const uint8_t state = _chapterState.load();
+        if (state == CHAPTERS_READY && _chapterFile == file && !request->hasParam("start")) {
+            request->send(200, "application/json", _chapterJson);  // the error from opening it
+            return;
+        }
+        if (state != CHAPTERS_PENDING) {
+            _chapterFile = file;
+            _chapterState.store(CHAPTERS_PENDING);
+        }
+        request->send(202, "application/json", "{\"status\":\"loading\"}");
+    });
+
+    // API: start a book at a chapter from the list above.
+    server->on("/api/chapter/start", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (!request->hasParam("file") || !request->hasParam("chapter")) {
+            request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Missing book or chapter\"}");
+            return;
+        }
+        const String file = request->getParam("file")->value();
+        const String chapterText = request->getParam("chapter")->value();
+        const int chapter = chapterText.toInt();
+        if ((chapter == 0 && chapterText != "0") || !ReaderChapters::savePosition(file, chapter)) {
+            request->send(409, "application/json", "{\"status\":\"error\",\"message\":\"Could not save that chapter. Reload the list and try again.\"}");
+            return;
+        }
+        request->send(200, "application/json", "{\"status\":\"ok\"}");
+    });
+
     server->on("/api/books/delete", HTTP_DELETE, [](AsyncWebServerRequest *request) {
         if (!request->hasParam("name")) {
             request->send(400, "text/plain", "Missing name param");
@@ -750,6 +804,7 @@ void WebMgr::setupEndpoints() {
                 Serial.printf("Deleted: %s\n", path.c_str());
                 removeBookMetadata(filename);
                 removeBookProgress(filename);
+                ReaderChapters::forget(filename);
                 String thumbPath = "/covers/" + filename;
                 thumbPath.replace(".epub", ".thumb");
                 if (EbookFS.exists(thumbPath)) EbookFS.remove(thumbPath);
@@ -1066,7 +1121,7 @@ void WebMgr::setupEndpoints() {
     );
     server->addHandler(soundSettingsHandler);
 
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     server->on("/api/settings/lilygo", HTTP_GET, [](AsyncWebServerRequest* request) {
         auto& c = LilygoControls::instance();
         auto* response = request->beginResponseStream("application/json");

@@ -117,6 +117,10 @@ public:
     // Content getters
     int getChapterCount();
     String getChapterTitle(int index) const;
+    // The publisher's chapters as (reading-order index, title), one entry per
+    // section the table of contents points at, in reading order. Empty when
+    // the book has no usable table of contents.
+    std::vector<std::pair<int, String>> getTableOfContents() const;
     float calculateBookProgress(int index, float chapterProgress) const;
     String getChapterContent(int index);  // Legacy plain text
     std::vector<ContentNode> getChapterContentRich(int index);  // Rich formatted content

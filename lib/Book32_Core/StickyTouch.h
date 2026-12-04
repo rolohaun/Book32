@@ -11,14 +11,22 @@ public:
     void stop();
     bool readFrame(bool& touching, uint16_t& nativeX, uint16_t& nativeY);
     bool available() const { return _address != 0; }
-#if BOOK32_HAS_INKBOY
+#if BOOK32_HAS_MULTITOUCH
     bool readPoints(uint16_t* x, uint16_t* y, uint8_t& count, bool& homePressed);
+#endif
+
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // The last bezel PREV (2) or NEXT (3) press, once; HOME goes through readPoints.
+    uint8_t takeBezelPress();
 #endif
 
 private:
     uint8_t _address = 0;
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     bool _homeKeyDown = false;
+#endif
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    uint8_t _bezelKey = 0, _bezelPending = 0;
 #endif
 
     bool probe();

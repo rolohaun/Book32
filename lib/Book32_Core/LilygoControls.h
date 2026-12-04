@@ -1,6 +1,6 @@
 #pragma once
 #include "Config.h"
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
 #include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>

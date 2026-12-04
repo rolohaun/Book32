@@ -8,7 +8,11 @@
 // 1. Miniz is often built-in to ESP32 Arduino Core, but sometimes hidden.
 // We can try using <rom/miniz.h> or if that fails, use standard zlib if available.
 // ESP32-S3 ROM has miniz.
+#if __has_include(<rom/miniz.h>)
 #include <rom/miniz.h>
+#else
+#include <miniz.h>  // ESP-IDF 6 targets: same ROM miniz, header in esp_rom
+#endif
 
 class B32Reader {
 public:

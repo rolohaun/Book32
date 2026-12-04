@@ -13,7 +13,7 @@ for (const file of ['lib/Apps/AppPaperboy/ConsoleCore.c', 'lib/Apps/AppPaperboy/
   'lib/Apps/AppPaperboy/AppPaperboy.cpp', 'data/index.html', 'data/script.js', 'docs/installer.js']) {
   assert.doesNotMatch(read(file), /INK_SYSTEM_SEGA|inkGenesis|ClownMDEmu|Genesis|Sega/, file);
 }
-assert.match(read('data/index.html'), /accept="\.gb,\.gbc,\.nes"/);
+assert.match(read('data/index.html'), /accept="\.gb,\.gbc,.nes,.hex"/);
 assert.match(read('data/index.html'), /AGPL/);
 assert.match(read('data/index.html'), /Complete source and license notices/);
 assert.match(read('THIRD_PARTY_NOTICES.md'), /CrankBoy/);

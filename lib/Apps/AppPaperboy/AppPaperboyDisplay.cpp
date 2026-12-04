@@ -89,6 +89,7 @@ void AppPaperboy::drawStickyGame() {
         changed = latestImage() || _forceClean;  // the first image after a full refresh
         _forceClean = false;
         _nextImage = InkBoyDrive::nextImage(_nextImage, now);
+        _showDeadline = _nextImage;
         requestNextFrame(false);
     }
     d.setGameFrame(_snapshot);

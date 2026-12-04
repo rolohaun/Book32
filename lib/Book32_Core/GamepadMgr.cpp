@@ -1,5 +1,7 @@
 #include "GamepadMgr.h"
+#include "Config.h"
 
+#if BOOK32_HAS_GAMEPAD
 #include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <WiFi.h>
@@ -457,3 +459,26 @@ bool GamepadMgr::serialCommand(const char* line) {
     }
     return true;
 }
+
+#else
+// No Bluetooth LE stack for this board yet: gamepads stay off.
+GamepadMgr& GamepadMgr::getInstance() {
+    static GamepadMgr instance;
+    return instance;
+}
+const char* GamepadMgr::stateName() const { return "unavailable"; }
+String GamepadMgr::savedName() { return String(); }
+String GamepadMgr::savedAddress() { return String(); }
+void GamepadMgr::begin() {}
+void GamepadMgr::shutdown() {}
+void GamepadMgr::scan(uint32_t) {}
+std::vector<GamepadMgr::Found> GamepadMgr::found() { return {}; }
+void GamepadMgr::onFound(const Found&) {}
+void GamepadMgr::pair(const String&, uint8_t, const String&) {}
+void GamepadMgr::forget() {}
+void GamepadMgr::onReport(uint8_t, const uint8_t*, size_t) {}
+HidGamepad::Keys GamepadMgr::keys() { return HidGamepad::Keys(); }
+void GamepadMgr::onDisconnected() {}
+void GamepadMgr::pollActions(const std::function<void(int)>&) {}
+bool GamepadMgr::serialCommand(const char*) { return false; }
+#endif

@@ -537,7 +537,7 @@ void AppReader::drawPageBook(bool preview) {
         free(region);
     }
 
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     // Whole pages in 16 grays (one full refresh). Zoomed views are dithered
     // partial refreshes, as on the Sticky, so stepping through a zoomed page
     // never flashes, unless the reader chose grayscale for those too.

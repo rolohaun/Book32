@@ -12,10 +12,15 @@ inline bool sleepMessageNeedsMigration(int version, const char* message) {
 #if defined(BOARD_LILYGO_T5S3_PRO)
     // The old LILYGO default, once; later it may be an explicit choice.
     return version < 3 && strcmp(message,"Press power to wake") == 0;
-#else
-    // The Sticky and Book32 wake from their power/function button, never BOOT.
+#elif defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
+    // These wake from their power key, never BOOT.
     (void)version;
     return strcmp(message,"Press BOOT to wake") == 0;
+#else
+    // The Book32 has neither BOOT nor a power key: its old default ("Press
+    // power to wake") is replaced too.
+    (void)version;
+    return strcmp(message,"Press BOOT to wake") == 0 || strcmp(message,"Press power to wake") == 0;
 #endif
 }
 

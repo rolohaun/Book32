@@ -81,6 +81,14 @@ static void makeThumbnail(void) {
     }
     thumbnailDirty=false;
 }
+// A frame the screen will not show: emulated in full, scanlines not drawn
+// (the last drawn picture stays in the video buffer).
+bool inkNesFrameHidden(uint16_t buttons) {
+    if (!machine) return false;
+    uint8_t pad=(buttons&15)|((buttons&0x10)<<3)|((buttons&0x20)<<1)|((buttons&0x40)>>2)|((buttons&0x80)>>2);
+    input_update(0,pad);nes_emulate(false);
+    return true;
+}
 bool inkNesFrame(uint16_t buttons,uint8_t* shades) {
     if (!machine) return false;
 #ifdef ESP_PLATFORM

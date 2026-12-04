@@ -7,7 +7,7 @@
 #include "../Book32_Core/DisplayMgr.h"
 #include "../Book32_Core/FontMgr.h"
 #include "../Book32_Core/BatteryMgr.h"
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
 #include "NetworkWork.h"
 #include <WiFiClientSecure.h>
 #endif
@@ -73,7 +73,7 @@ UpdateInfo GitHubMgr::checkUpdate(const char* currentVersion) {
     // The reader idles the CPU at 80 MHz; a TLS handshake that slow starves
     // the idle task on this core and the task watchdog reboots the device.
     FullSpeedHold fullSpeed;
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     // Declared before the client: its lease is released only AFTER TLS/socket
     // destruction on every return path. Inkade waits for these owners.
     NetworkWork::Lease network;
@@ -93,7 +93,7 @@ UpdateInfo GitHubMgr::checkUpdate(const char* currentVersion) {
 
     Serial.printf("Checking: %s\n", apiURL.c_str());
 
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     http.begin(client, apiURL);
     http.setConnectTimeout(5000);
 #else

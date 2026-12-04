@@ -14,8 +14,9 @@ void inkConsoleClose(void){
 bool inkConsoleOpen(InkSystem selected,uint8_t* rom,size_t bytes,InkRomRead read,void* context){
     inkConsoleClose();activeSystem=selected;dirty=false;
     if(activeSystem==INK_SYSTEM_GB)return inkGameOpenBanked(rom,bytes,read,context);
-    // Built in: `bytes` is the game's index (inkArduboyFind).
-    if(activeSystem==INK_SYSTEM_ARDUBOY){if(inkArduboyOpen(bytes))return true;activeSystem=INK_SYSTEM_NONE;fallback="Unknown Arduboy game";return false;}
+    // Built in: no `rom`, and `bytes` is the game's index (inkArduboyFind).
+    // An uploaded .hex game comes as the file's text in `rom`.
+    if(activeSystem==INK_SYSTEM_ARDUBOY){if(rom?inkArduboyOpenHex(rom,bytes):inkArduboyOpen(bytes))return true;activeSystem=INK_SYSTEM_NONE;fallback=inkArduboyError();return false;}
     if(read){fallback="This core requires a resident ROM";return false;}
     if(activeSystem==INK_SYSTEM_NES)return inkNesOpenGame(rom,bytes);
     activeSystem=INK_SYSTEM_NONE;fallback="Unsupported ROM format";return false;
@@ -25,6 +26,14 @@ bool inkConsoleFrame(uint16_t buttons,uint8_t* shades){
     if(activeSystem==INK_SYSTEM_ARDUBOY)return inkArduboyFrame(buttons,shades);
     if(activeSystem==INK_SYSTEM_GB)return inkGameFrame((uint8_t)buttons,shades);
     if(activeSystem==INK_SYSTEM_NES)return inkNesFrame(buttons,shades);
+    return false;
+}
+// A frame the screen will not show: the game runs, nothing is drawn for Inkade.
+bool inkConsoleFrameHidden(uint16_t buttons,uint8_t* shades){
+    dirty=true;
+    if(activeSystem==INK_SYSTEM_ARDUBOY)return inkArduboyFrame(buttons,NULL);
+    if(activeSystem==INK_SYSTEM_GB)return inkGameFrameHidden((uint8_t)buttons);
+    if(activeSystem==INK_SYSTEM_NES)return inkNesFrameHidden(buttons);
     return false;
 }
 bool inkConsoleImage(uint8_t* shades){

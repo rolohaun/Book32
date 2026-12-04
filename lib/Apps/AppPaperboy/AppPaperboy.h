@@ -17,6 +17,9 @@
 class AppPaperboy : public App {
 public:
     const char* getName() override { return "Inkade"; }
+    bool allowsIdleCpu() override;
+    void loadFrameRate();
+    void saveFrameRate();
     void start() override;
     void stop() override;
     void update() override;
@@ -57,7 +60,14 @@ private:
     std::atomic<bool> _playing{false}, _frameReady{false}, _failed{false};
     std::atomic<bool> _scanSynchronized{true};
     std::atomic<uint32_t> _requestedFrame{1};
+    // Free-running clock (Sticky): the display's next image deadline, so the
+    // emulator draws only the frame it will sample; and a shown frame's cost.
+    std::atomic<int64_t> _showDeadline{0};
+    int64_t _frameCostUs = 8000;
+    bool _fpsCap30 = true;  // LILYGO: scan 30 (default) or 60 times a second
     std::atomic<uint16_t> _buttons{0};
+    uint16_t _serialPad = 0;       // buttons held from the serial "pad" command
+    uint32_t _serialPadUntil = 0;
     uint32_t _gamePeriodUs = GameFrameTiming::PERIOD_US;
     std::atomic<unsigned> _frames{0}, _drawnFrames{0};
     std::atomic<uint32_t> _emulationUs{0}, _packingUs{0}, _overBudgetFrames{0};
@@ -65,6 +75,7 @@ private:
     unsigned _updates = 0;
     static void run(void* self);
     void scan();
+    void serialCommand(const char* line);
     void filterRoms();
     void openBook(const String& path);
     bool save();

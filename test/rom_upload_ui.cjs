@@ -146,9 +146,10 @@ const call = source => vm.runInContext(source, context);
   console.log('LILYGO settings UI PASS: capability gating, brightness display, save payload, error and button recovery');
   call('getSleepSettings()'); await new Promise(setImmediate);
   assert.equal(el('sleep-message').value,'My custom sleep message');
-  assert.equal(el('sleep-message').placeholder,'Press BOOT to wake');
+  // The placeholder stays the page's own ("leave empty for a blank screen"), not the default message.
+  assert.equal(el('sleep-message').placeholder,undefined);
   sleepResponse={...sleepResponse,defaultSleepMessage:'Press power to wake'};
   call('getSleepSettings()'); await new Promise(setImmediate);
-  assert.equal(el('sleep-message').placeholder,'Press power to wake');
-  console.log('Sleep UI PASS: firmware-provided board default and unchanged custom message');
+  assert.equal(el('sleep-message').placeholder,undefined);
+  console.log('Sleep UI PASS: placeholder left to the page, custom message unchanged');
 })().catch(error => { console.error(error); process.exitCode = 1; });

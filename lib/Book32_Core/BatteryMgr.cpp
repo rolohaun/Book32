@@ -16,9 +16,10 @@
 #include <WiFi.h>
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
 #include <Wire.h>
 #include <SPI.h>
+// BQ27220 fuel gauge at 0x55 on the shared Wire bus (LILYGO and Metalio).
 static bool lilygoGaugeWord(uint8_t reg, uint16_t& value) {
     Wire.beginTransmission(0x55);
     Wire.write(reg);
@@ -30,6 +31,9 @@ static bool lilygoGaugeWord(uint8_t reg, uint16_t& value) {
 #endif
 #if defined(BOARD_SEEED_STICKY)
 #include <Wire.h>
+#endif
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#include "MetalioBoard.h"
 #endif
 
 // Static constants
@@ -122,7 +126,7 @@ BatteryMgr& BatteryMgr::getInstance() {
 }
 
 void BatteryMgr::init() {
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     _cachedStatus = {3.7f, 50, false};
 #elif defined(BOARD_SEEED_STICKY)
     pinMode(PIN_CHARGE_STATUS, INPUT_PULLUP);
@@ -164,14 +168,25 @@ void BatteryMgr::update() {
 
     if (_fullSpeedHolds.load() > 0) {
         if (_cpuReduced) {
-            setCpuFrequencyMhz(240);
+            setCpuFrequencyMhz(CPU_FULL_SPEED_MHZ);
             _cpuReduced = false;
-            Serial.println("CPU back to 240 MHz for network work");
+            Serial.println("CPU back to full speed for network work");
         }
-    } else if (_readerActive && !_cpuReduced && now - _lastActivityTime >= 1500) {
-        if (setCpuFrequencyMhz(80)) {
-            _cpuReduced = true;
-            Serial.println("AppReader: CPU idling at 80 MHz");
+    } else {
+#if BOOK32_IDLE_ALL_APPS
+        App* app = AppMgr::getInstance().getCurrentApp();
+        const bool idleAllowed = app && app->allowsIdleCpu();
+#else
+        const bool idleAllowed = _readerActive;
+#endif
+        if (!idleAllowed && _cpuReduced) {
+            setCpuFrequencyMhz(CPU_FULL_SPEED_MHZ);
+            _cpuReduced = false;
+        } else if (idleAllowed && !_cpuReduced && now - _lastActivityTime >= 1500) {
+            if (setCpuFrequencyMhz(80)) {
+                _cpuReduced = true;
+                Serial.println("CPU idling at 80 MHz");
+            }
         }
     }
 
@@ -243,7 +258,7 @@ void BatteryMgr::update() {
 }
 
 void BatteryMgr::updateCache(bool clearStaleCharging) {
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     uint16_t mv = 0, soc = 0, current = 0;
     if (lilygoGaugeWord(0x08, mv) && mv >= 2500 && mv <= 5000) {
         const int percent = lilygoGaugeWord(0x2C, soc) ? constrain((int)soc, 0, 100) : voltageToPercentage(mv / 1000.f);
@@ -445,7 +460,8 @@ void BatteryMgr::loadSleepSettings() {
     }
 
     _sleepTimeoutMinutes = constrain(_sleepTimeoutMinutes, 0, 60);
-    if (_sleepMessage.length() == 0) _sleepMessage = SLEEP_MESSAGE_DEFAULT;
+    // An empty message is a choice: the sleep screen is left blank (or shows
+    // the cover alone). Only a missing setting falls back to the default.
 
     if (saveMigratedSettings) {
         DynamicJsonDocument doc(512);
@@ -468,7 +484,7 @@ void BatteryMgr::loadSleepSettings() {
 void BatteryMgr::resetIdleTimer() {
     _lastActivityTime = millis();
     if (_cpuReduced) {
-        setCpuFrequencyMhz(240);
+        setCpuFrequencyMhz(CPU_FULL_SPEED_MHZ);
         _cpuReduced = false;
     }
 }
@@ -479,7 +495,7 @@ void BatteryMgr::holdFullSpeed() {
     // the main loop do it on its next pass (BatteryMgr::update).
     if (strcmp(pcTaskGetName(nullptr), "loopTask") == 0) {
         if (_cpuReduced) {
-            setCpuFrequencyMhz(240);
+            setCpuFrequencyMhz(CPU_FULL_SPEED_MHZ);
             _cpuReduced = false;
         }
         return;
@@ -497,7 +513,7 @@ void BatteryMgr::releaseFullSpeed() {
 
 void BatteryMgr::setReaderActive(bool active) {
     if (!active && _cpuReduced) {
-        setCpuFrequencyMhz(240);
+        setCpuFrequencyMhz(CPU_FULL_SPEED_MHZ);
         _cpuReduced = false;
     }
     _readerActive = active;
@@ -542,6 +558,7 @@ void BatteryMgr::enterIdleSleep() {
     display.firstPage();
     do {
         display.fillScreen(GxEPD_WHITE);
+        if (_sleepMessage.length()) {  // empty message: a blank screen
         display.setFont(&FreeSans18pt7b);
         display.setTextColor(GxEPD_BLACK);
 
@@ -556,6 +573,7 @@ void BatteryMgr::enterIdleSleep() {
 
         display.setCursor(x, y);
         display.print(_sleepMessage);
+        }
     } while (display.nextPage());
     }
 
@@ -578,6 +596,25 @@ void BatteryMgr::enterIdleSleep() {
     holdSleepPin(46, HIGH); // LoRa chip select
     holdSleepPin(SD_CS, HIGH);
     gpio_deep_sleep_hold_en();
+#elif defined(BOARD_METALIO_EINK4_PLUS)
+    display.hibernate();
+    endEbookStorageForSleep();
+    // Wait for the key that asked for sleep (BOOT or power) to be released:
+    // the switch chip would take a held power key as a request to turn on.
+    pinMode(PIN_BUTTON, INPUT_PULLUP);
+    while (digitalRead(PIN_BUTTON) == LOW || MetalioBoard::heldKeys()) delay(20);
+    delay(50);
+    Serial.println("Metalio: cutting power (press power to start again)");
+    Serial.flush();
+    MetalioBoard::powerOff();
+    // Still powered: the switch did not respond. Deep sleep until a key pulls
+    // the expander's open-drain INT line low; reading the inputs releases it.
+    Serial.println("Metalio: power stayed on; deep sleep until a key is pressed");
+    {
+        uint16_t inputs;
+        MetalioBoard::readInputs(inputs);
+    }
+    esp_sleep_enable_ext1_wakeup(1ULL << MetalioBoard::EXPANDER_INT_GPIO, ESP_EXT1_WAKEUP_ANY_LOW);
 #elif defined(BOARD_SEEED_STICKY)
     display.hibernate();
     endEbookStorageForSleep();

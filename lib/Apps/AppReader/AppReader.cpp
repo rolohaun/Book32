@@ -1,4 +1,5 @@
 #include "AppReader.h"
+#include "ReaderChapters.h"
 #include "SoundMgr.h"
 #include "DisplayMgr.h"
 #include "InputMgr.h"
@@ -31,7 +32,7 @@ static const unsigned long PROGRESS_SAVE_DELAY_MS = 2000;
 // The library is a bookcase: three shelves of three books, each standing on
 // its plank with its title underneath. Covers are decoded (and cached) at
 // up to this size; the LILYGO's taller screen takes larger ones.
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
 static const int LIBRARY_COVER_WIDTH = 120;
 static const int LIBRARY_COVER_HEIGHT = 160;
 #else
@@ -741,7 +742,7 @@ bool AppReader::drawSleepCover(const String& message) {
     };
     bool grayShown = false;
     if (cover.gray()) {
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
         display.setFullWindow();
         display.fillScreen(GxEPD_WHITE);
         drawMessage();
@@ -772,7 +773,7 @@ bool AppReader::drawSleepCover(const String& message) {
 
 void AppReader::handleInput(InputAction action) {
     if (action == INPUT_NONE) return;
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     if (action == INPUT_BACK) {
         if (_state == VIEW_READING) backToLibrary();
         else if (!_home) { markProgressInactive(); AppMgr::getInstance().switchTo(0); }
@@ -960,6 +961,7 @@ bool AppReader::openBook(const String& path, bool restoreProgress) {
         _currentBookFingerprint = 0;
         return false;
     }
+    ReaderChapters::remember(path, _currentBookFingerprint, *_epubLoader);  // for the web page
     drawLoadingScreen("Opening book", "Loading book content...", 70, false);
     if (!_textRenderer) {
         DisplayMgr& dispMgr = DisplayMgr::getInstance();
@@ -1777,3 +1779,212 @@ void AppReader::rebuildPageHistory() {
         _pageHistory.push_back(ReaderPosition::fromVisibleOffset(_currentRichContent, offset));
     }
 }
+
+// --- Chapter jumps from the web page ------------------------------------------
+
+namespace ReaderChapters {
+
+static const char* CHAPTER_CACHE_DIR = "/.chapters";
+static const size_t MAX_LISTED_CHAPTERS = 500;
+
+static bool validEpubName(const String& filename) {
+    return filename.length() > 5 && filename.endsWith(".epub") && filename.indexOf('/') < 0 &&
+           filename.indexOf('\\') < 0 && filename.indexOf("..") < 0;
+}
+
+static String cachePath(const String& bookPath) {
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < bookPath.length(); i++) {
+        hash ^= static_cast<uint8_t>(bookPath[i]);
+        hash *= 16777619u;
+    }
+    char name[24];
+    snprintf(name, sizeof(name), "/%08lx.json", static_cast<unsigned long>(hash));
+    return String(CHAPTER_CACHE_DIR) + name;
+}
+
+static String errorJson(const char* message) {
+    DynamicJsonDocument doc(256);
+    doc["status"] = "error";
+    doc["message"] = message;
+    String json;
+    serializeJson(doc, json);
+    return json;
+}
+
+// Reads the saved list for `path` into `doc` when it belongs to this copy.
+static bool loadCache(const String& path, uint32_t fingerprint, DynamicJsonDocument& doc) {
+    File file = EbookFS.open(cachePath(path), "r");
+    if (!file) return false;
+    const bool parsed = !deserializeJson(doc, file);
+    file.close();
+    return parsed && doc["book"] == path && doc["fp"].as<uint32_t>() == fingerprint && doc["chapters"].is<JsonArray>();
+}
+
+void remember(const String& path, uint32_t fingerprint, EpubLoader& loader) {
+    if (!path.endsWith(".epub")) return;
+    const String cache = cachePath(path);
+    if (EbookFS.exists(cache)) {
+        File file = EbookFS.open(cache, "r");
+        if (file) {
+            StaticJsonDocument<64> filter;
+            filter["book"] = true;
+            filter["fp"] = true;
+            DynamicJsonDocument header(512);
+            const bool parsed = !deserializeJson(header, file, DeserializationOption::Filter(filter));
+            file.close();
+            if (parsed && header["book"] == path && header["fp"].as<uint32_t>() == fingerprint) return;
+        }
+    }
+
+    const int sections = loader.getChapterCount();
+    std::vector<std::pair<int, String>> chapters = loader.getTableOfContents();
+    if (chapters.empty()) {
+        // No table of contents: offer every section in reading order.
+        for (int i = 0; i < sections; i++) chapters.emplace_back(i, loader.getChapterTitle(i));
+    }
+    const size_t count = min(chapters.size(), MAX_LISTED_CHAPTERS);
+    DynamicJsonDocument doc(1024 + count * 192);
+    doc["book"] = path;
+    doc["fp"] = fingerprint;
+    doc["title"] = loader.getTitle();
+    doc["sections"] = sections;
+    JsonArray list = doc.createNestedArray("chapters");
+    for (size_t i = 0; i < count; i++) {
+        JsonObject chapter = list.createNestedObject();
+        chapter["index"] = chapters[i].first;
+        String name = chapters[i].second;
+        if (name.length() > 120) name = name.substring(0, 117) + "...";
+        chapter["title"] = name;
+    }
+    if (doc.overflowed()) return;
+
+    if (!EbookFS.exists(CHAPTER_CACHE_DIR)) EbookFS.mkdir(CHAPTER_CACHE_DIR);
+    File file = EbookFS.open(cache, FILE_WRITE);
+    if (!file) return;
+    serializeJson(doc, file);
+    file.close();
+    Serial.printf("AppReader: saved %u chapters of %s for the web page\n", static_cast<unsigned>(count), path.c_str());
+}
+
+bool savedList(const String& filename, String& json) {
+    if (!validEpubName(filename)) return false;
+    const String path = "/" + filename;
+    if (!EbookFS.exists(path) || !EbookFS.exists(cachePath(path))) return false;
+    uint32_t size = 0;
+    const uint32_t fingerprint = fingerprintBook(path, size);
+
+    File cacheFile = EbookFS.open(cachePath(path), "r");
+    if (!cacheFile) return false;
+    const size_t cacheSize = cacheFile.size();
+    cacheFile.close();
+    DynamicJsonDocument doc(cacheSize * 2 + 1024);
+    if (!loadCache(path, fingerprint, doc)) return false;
+
+    // The chapter the book is saved at, when the saved place is for this copy.
+    int current = -1;
+    File progress = EbookFS.open(READER_PROGRESS_PATH, "r");
+    if (progress) {
+        DynamicJsonDocument saved(4096);
+        const bool parsed = !deserializeJson(saved, progress);
+        progress.close();
+        JsonObject book = parsed ? saved["books"][path].as<JsonObject>() : JsonObject();
+        if (!book.isNull() && (!book.containsKey("bookFingerprint") ||
+                               book["bookFingerprint"].as<uint32_t>() == fingerprint)) {
+            current = book["chapter"] | 0;
+        }
+    }
+
+    doc.remove("book");
+    doc.remove("fp");
+    doc["status"] = "ok";
+    doc["current"] = current;
+    json = "";
+    serializeJson(doc, json);
+    return true;
+}
+
+bool buildList(const String& filename, String& json) {
+    if (savedList(filename, json)) return true;
+    const String path = "/" + filename;
+    if (!validEpubName(filename) || !EbookFS.exists(path)) {
+        json = errorJson("That book is no longer on the device.");
+        return false;
+    }
+    uint32_t size = 0;
+    const uint32_t fingerprint = fingerprintBook(path, size);
+    {
+        EpubLoader loader;
+        const String fullPath = "/ebooks" + path;
+        if (!loader.open(fullPath.c_str())) {
+            json = errorJson("The book could not be opened.");
+            return false;
+        }
+        remember(path, fingerprint, loader);
+        loader.close();
+    }
+    if (savedList(filename, json)) return true;
+    json = errorJson("Could not save the chapter list. Is the storage full?");
+    return false;
+}
+
+bool savePosition(const String& filename, int chapter) {
+    if (!validEpubName(filename) || chapter < 0) return false;
+    const String path = "/" + filename;
+    if (!EbookFS.exists(path)) return false;
+    uint32_t size = 0;
+    const uint32_t fingerprint = fingerprintBook(path, size);
+    {
+        // Only sections the book has.
+        StaticJsonDocument<96> filter;
+        filter["book"] = true;
+        filter["fp"] = true;
+        filter["sections"] = true;
+        DynamicJsonDocument header(512);
+        File file = EbookFS.open(cachePath(path), "r");
+        if (!file) return false;
+        const bool parsed = !deserializeJson(header, file, DeserializationOption::Filter(filter));
+        file.close();
+        if (!parsed || header["book"] != path || header["fp"].as<uint32_t>() != fingerprint ||
+            chapter >= (header["sections"] | 0)) {
+            return false;
+        }
+    }
+
+    DynamicJsonDocument doc(4096);
+    File existing = EbookFS.open(READER_PROGRESS_PATH, "r");
+    if (existing) {
+        deserializeJson(doc, existing);
+        existing.close();
+    }
+    if (!doc.is<JsonObject>()) doc.to<JsonObject>();
+
+    JsonObject books = doc["books"].is<JsonObject>() ? doc["books"].as<JsonObject>() : doc.createNestedObject("books");
+    JsonObject saved = books[path].is<JsonObject>() ? books[path].as<JsonObject>() : books.createNestedObject(path);
+    const int previousPage = saved["globalPage"] | 1;
+    saved["chapter"] = chapter;
+    saved["nodeIndex"] = 0;
+    saved["charOffset"] = 0;
+    saved["visibleOffset"] = 0;
+    saved["positionVersion"] = 3;
+    saved["bookFingerprint"] = fingerprint;
+    // The page counter counts pages turned; keep it rather than invent one.
+    saved["globalPage"] = max(1, previousPage);
+    saved["updatedAt"] = millis();
+    doc["lastBook"] = path;
+    if (doc.overflowed()) return false;
+
+    File file = EbookFS.open(READER_PROGRESS_PATH, FILE_WRITE);
+    if (!file) return false;
+    const bool written = serializeJson(doc, file) > 0;
+    file.close();
+    Serial.printf("Web: %s will open at section %d\n", path.c_str(), chapter);
+    return written;
+}
+
+void forget(const String& filename) {
+    const String cache = cachePath("/" + filename);
+    if (EbookFS.exists(cache)) EbookFS.remove(cache);
+}
+
+}  // namespace ReaderChapters

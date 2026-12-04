@@ -13,12 +13,19 @@
 #include "NesViewport.h"
 #include "NesCore.h"
 #include "arduboy/ArduboyCore.h"
+#include "arduboy/AvrCore.h"
 #include "InkBoyUi.h"
 #include "InkBoyLibraryUi.h"
 #include <esp_timer.h>
+#include <Preferences.h>
 #include <WiFi.h>
 #include <algorithm>
+#include <esp_idf_version.h>
+#if ESP_IDF_VERSION_MAJOR >= 5
+#include <esp_memory_utils.h>
+#else
 #include <soc/soc_memory_types.h>
+#endif
 #include "NetworkWork.h"
 #include "GamepadMgr.h"
 #include "SoundMgr.h"
@@ -48,6 +55,15 @@ constexpr PauseLayout PAUSE = {20, 440, 110, 64, 200, 82, 64, 210, 340, 120,
 #else
 constexpr PauseLayout PAUSE = {20, 480, 125, 70, 240, 90, 70, 225, 370, 130,
                                650, 75, 750, 70, 850, 900, 280, 330, 460, 80, 225, 275, 350};
+#endif
+
+#if !INKADE_INKBOY_VIDEO
+// LILYGO: the frame-rate switch shares the Resume row.
+constexpr int FPS_BUTTON_W = 170;
+constexpr int RESUME_W = PAUSE.width - FPS_BUTTON_W - 12;
+constexpr int FPS_BUTTON_X = PAUSE.left + PAUSE.width - FPS_BUTTON_W;
+#else
+constexpr int RESUME_W = PAUSE.width;
 #endif
 
 void label(Book32Display& d, const String& s, int x, int y, int size = 2) {
@@ -125,8 +141,9 @@ void AppPaperboy::start() {
     _display = InkadeSettings::Active();
     InkadeSettings::load(_display);  // defaults when the card has none
     DisplayMgr::getInstance().getDisplay().setGameSettings(_display.video);
-    InputMgr::getInstance().setSerialHandler([this](const char* line) { serialSetting(line); });
 #endif
+    InputMgr::getInstance().setSerialHandler([this](const char* line) { serialCommand(line); });
+    loadFrameRate();
     if (!_mutex) _mutex = xSemaphoreCreateMutex();
     if (!_frameMutex) _frameMutex = xSemaphoreCreateMutex();
     if (!_latest) _latest = allocateFrame(GameViewport::PACKED_BYTES);
@@ -139,9 +156,85 @@ void AppPaperboy::start() {
     if (!_task || !_latest || !_snapshot || !_packedFrame || !_workFrame) _message = "Not enough memory for emulator";
 }
 
+// LILYGO frame rate: 30 scans a second (default, about half the panel drive
+// and drawing of 60) or 60 (smoother). The game runs at full speed either way.
+void AppPaperboy::loadFrameRate() {
+    Preferences prefs;
+    _fpsCap30 = true;
+    if (prefs.begin("inkade", true)) {
+        _fpsCap30 = !prefs.getBool("fps60", false);
+        prefs.end();
+    }
+}
+
+void AppPaperboy::saveFrameRate() {
+    Preferences prefs;
+    if (!prefs.begin("inkade", false)) return;
+    prefs.putBool("fps60", !_fpsCap30);
+    prefs.end();
+    Serial.printf("Inkade: %s fps\n", _fpsCap30 ? "30" : "60");
+}
+
+// A game (and the Sticky's transition test) needs the full clock throughout.
+bool AppPaperboy::allowsIdleCpu() {
+#if INKADE_INKBOY_VIDEO
+    if (_screen == SCREEN_TEST) return false;
+#endif
+    return !_playing;
+}
+
+// Serial test commands: "roms" lists the ROMs, "play N" starts the Nth,
+// the rest are display settings (Sticky).
+void AppPaperboy::serialCommand(const char* line) {
+    int n = -1;
+    if (!strcmp(line, "roms")) {
+        for (unsigned i = 0; i < _roms.size(); ++i) Serial.printf("Inkade rom %u: %s\n", i, _roms[i].c_str());
+        if (_roms.empty()) Serial.println("Inkade: no ROMs");
+        return;
+    }
+    if (sscanf(line, "fps %d", &n) == 1) {
+        _fpsCap30 = n == 30;
+        saveFrameRate();
+        Serial.printf("Inkade: display capped at %s fps\n", _fpsCap30 ? "30" : "60");
+        return;
+    }
+    // Testing: hold buttons (Inkade bits, hex) for some milliseconds.
+    unsigned bits = 0, ms = 0;
+    if (sscanf(line, "pad %x %u", &bits, &ms) == 2) {
+        _serialPad = bits; _serialPadUntil = millis() + ms;
+        Serial.printf("Inkade: pad %02x for %u ms\n", bits, ms);
+        return;
+    }
+    // Testing: the screen of an Arduboy game as text.
+    if (!strcmp(line, "shot")) {
+        static uint8_t pixels[128 * 64];
+        inkArduboyPixels(pixels);
+        char row[129]; row[128] = 0;
+        for (int y = 0; y < 64; ++y) {
+            for (int x = 0; x < 128; ++x) row[x] = pixels[y * 128 + x] ? '#' : '.';
+            Serial.println(row);
+        }
+        Serial.printf("Inkade AVR: awake %u%%, tone %u Hz\n", inkAvrBusyPercent(), inkAvrToneHz());
+        return;
+    }
+    if (sscanf(line, "play %d", &n) == 1) {
+        if (n < 0 || n >= int(_roms.size())) { Serial.println("Inkade: no such ROM"); return; }
+        Serial.printf("Inkade: playing %s\n", _roms[n].c_str());
+        _selectedSystem = inkRomSystem(_roms[n].c_str());
+        filterRoms();
+        openBook(_roms[n]);
+        return;
+    }
+#if INKADE_INKBOY_VIDEO
+    serialSetting(line);
+#else
+    Serial.printf("Inkade: unknown command '%s'\n", line);
+#endif
+}
+
 void AppPaperboy::scan() {
     _roms.clear(); _page = 0; _systemMask=0;
-    _message = "Add Game Boy or NES ROMs to /roms on SD.";
+    _message = "Add Game Boy or NES ROMs, or Arduboy .hex games, to /roms on SD.";
     if (romStorageReady()) {
         File dir = EbookFS.open("/roms");
         if (dir && dir.isDirectory()) {
@@ -228,8 +321,12 @@ uint8_t AppPaperboy::whiteFill() const {
 // LILYGO: scans start at least 16.7 ms apart, as fast as the panel goes.
 void AppPaperboy::waitForScanSlot(bool clean) {
     if (clean || !_lastScanStarted) return;
-    const int32_t elapsed = int32_t(micros() - _lastScanStarted);
-    if (elapsed < 16667) delayMicroseconds(16667 - elapsed);
+    const int32_t period = _fpsCap30 ? 33333 : 16667;
+    int32_t remaining = period - int32_t(micros() - _lastScanStarted);
+    // Sleep (the CPU idles) for whole milliseconds, then spin the rest.
+    if (remaining > 1500) vTaskDelay(pdMS_TO_TICKS((remaining - 1000) / 1000));
+    remaining = period - int32_t(micros() - _lastScanStarted);
+    if (remaining > 0) delayMicroseconds(remaining);
 }
 
 void AppPaperboy::scanStarted(bool) { _lastScanStarted = micros(); }
@@ -466,6 +563,7 @@ void AppPaperboy::back() {
 
 void AppPaperboy::openBook(const String& path) {
     if (!_task || !_latest || !_snapshot || !_packedFrame || !_workFrame) return;
+    BatteryMgr::getInstance().resetIdleTimer();  // load and play at the full clock
     if (!_savePath.isEmpty() && !save()) { _message = "Save failed; cannot change games"; _redraw = true; return; }
     auto& d = DisplayMgr::getInstance().getDisplay();
     InkSystem selected=inkRomSystem(path.c_str());
@@ -610,7 +708,14 @@ void AppPaperboy::tap(uint16_t x, uint16_t y) {
                 }
                 _redraw = true;
             }
-        } else if (inside(x,y,p.left,p.resumeY,p.width,p.resumeH)) resumeGame();
+        } else if (inside(x,y,p.left,p.resumeY,RESUME_W,p.resumeH)) resumeGame();
+#if !INKADE_INKBOY_VIDEO
+        else if (inside(x,y,FPS_BUTTON_X,p.resumeY,FPS_BUTTON_W,p.resumeH)) {
+            _fpsCap30 = !_fpsCap30;
+            saveFrameRate();
+            _redraw = true;
+        }
+#endif
         else if (inkConsoleSystem() == INK_SYSTEM_ARDUBOY) {  // only Resume and Exit
             if (inside(x,y,p.left,p.exitY,p.width,p.exitH)) exitGame();
         }
@@ -698,6 +803,26 @@ void AppPaperboy::run(void* argument) {
             std::min(uint32_t(2), app->_requestedFrame.load() - app->_producedSequence) : 1;
         for (uint32_t frame = 0; frame < due && app->_playing; ++frame) {
             const int64_t coreStarted = esp_timer_get_time();
+            // Draw only frames the display will show (InkBoy): in a batch the
+            // last one; on the free-running clock, the last to finish before
+            // the display's next image deadline.
+            bool shown = frame + 1 == due;
+            if (!synchronized) {
+                const int64_t deadline = app->_showDeadline.load();
+                const int64_t finish = coreStarted + app->_gamePeriodUs + app->_frameCostUs + 3000;
+                shown = deadline <= coreStarted || finish > deadline;
+            }
+            if (!shown) {
+                if (inkConsoleFrameHidden(app->_buttons.load(), app->_nesVideo ? nullptr : app->_workFrame)) {
+                    app->_emulationUs.fetch_add(esp_timer_get_time() - coreStarted);
+                    ++app->_producedSequence;
+                    ++app->_frames;
+#if BOOK32_HAS_BUZZER
+                    SoundMgr::getInstance().tone(inkConsoleSystem() == INK_SYSTEM_ARDUBOY ? inkArduboyToneHz() : 0);
+#endif
+                } else { app->_failed = true; app->_playing = false; }
+                continue;
+            }
             if (inkConsoleFrame(app->_buttons.load(), app->_nesVideo ? nullptr : app->_workFrame)) {
                 const uint32_t workUs = esp_timer_get_time() - coreStarted;
                 app->_emulationUs.fetch_add(workUs);
@@ -711,6 +836,8 @@ void AppPaperboy::run(void* argument) {
                 SoundMgr::getInstance().tone(inkConsoleSystem() == INK_SYSTEM_ARDUBOY ? inkArduboyToneHz() : 0);
 #endif
                 app->_packingUs.fetch_add(packingUs);
+                // Drawing + packing cost of a shown frame, smoothed.
+                app->_frameCostUs = (app->_frameCostUs * 7 + int64_t(workUs + packingUs)) / 8;
                 // Publish only complete pictures at scan boundaries.
                 xSemaphoreTake(app->_frameMutex, portMAX_DELAY);
                 std::swap(app->_latest, app->_packedFrame);
@@ -771,6 +898,7 @@ void AppPaperboy::update() {
 #endif
     // Pad: the Controls mapping, in the Game Boy / NES button bit order.
     buttons |= PadMapping::gameButtons(_padMap, padButtons) | KeyMapping::gameButtons(_keyMap, keys);
+    if ((int32_t)(millis() - _serialPadUntil) < 0) buttons |= _serialPad;
     _buttons = buttons;
     if (buttons) BatteryMgr::getInstance().resetIdleTimer();
     if (millis() - _lastStats >= 5000) {
@@ -818,7 +946,11 @@ void AppPaperboy::paintPause() {
         button("Cancel",p.left,p.confirmY,p.confirmW,p.confirmH);
         button("Confirm",p.confirmRightX,p.confirmY,p.confirmW,p.confirmH);
     } else {
-        button("Resume game",p.left,p.resumeY,p.width,p.resumeH);
+        button("Resume game",p.left,p.resumeY,RESUME_W,p.resumeH);
+#if !INKADE_INKBOY_VIDEO
+        button(_fpsCap30 ? "30 fps" : "60 fps",FPS_BUTTON_X,p.resumeY,FPS_BUTTON_W,p.resumeH);
+        label(d,_fpsCap30 ? "Saves battery" : "Smoother",FPS_BUTTON_X,p.resumeY+p.resumeH+8,1);
+#endif
         if (inkConsoleSystem() == INK_SYSTEM_ARDUBOY) {
             // The game keeps its own saves (its EEPROM, stored on the card).
             label(d,"This Arduboy game saves its own progress.",p.left,p.slotY+10);

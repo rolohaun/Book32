@@ -8,5 +8,5 @@ struct ArduboyGame {
     void (*setup)();
     void (*loop)();
 };
-constexpr unsigned ARDUBOY_GAME_COUNT = 1;
+constexpr unsigned ARDUBOY_GAME_COUNT = 2;
 extern const ArduboyGame ARDUBOY_GAMES[ARDUBOY_GAME_COUNT];

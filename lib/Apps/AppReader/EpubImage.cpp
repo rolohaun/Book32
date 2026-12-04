@@ -760,7 +760,7 @@ bool EpubImageDecoder::dimensions(const uint8_t* data, size_t size, EpubImageInf
 bool EpubImageDecoder::decode(const uint8_t* data, size_t size, int maxWidth, int maxHeight, EpubBitmap& bitmap,
                               EpubImageQuality quality) {
     const bool cover = quality == EpubImageQuality::Cover;
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     // The LILYGO shows covers in true gray, where sharpening (which restores
     // edges for the dithered boards) only adds grain. Covers keep the chroma
     // lift: red title text on a dark ground has nearly the same luma.

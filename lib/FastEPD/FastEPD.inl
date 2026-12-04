@@ -250,6 +250,11 @@ const BBPANELDEF panelDefs[] = {
 // For IT8951 panels, the 8 data bits are:  u8MOSI, u8MISO, u8CLK, u8CS, u8Busy, u8RST, u8EN, u8ITE_EN
 {960, 540, 10000000, BB_PANEL_FLAG_IT8951, {12,13,14,15,27,23,23,23}, 0, 0, 0, 0, 0, 0, 0, 
     0, 0, 0, 0, 0, 0, 0, u8Ink5V2Matrix, sizeof(u8Ink5V2Matrix), 0, 0}, // BB_PANEL_M5PAPER (IT8951 version)
+// Metalio E-INK4 Plus rev 1.3/1.4: D0-D7 GPIO8-15, XCL16 XLE17 XOE18 XSTL4,
+// SPV35 CKV40; I2C SDA0/SCL1. 20 MHz pixel clock and VCOM 1.20 V as the vendor.
+// No spare GPIO for the LCD driver's D/C line: BB_NOT_USED leaves it unassigned.
+{1216, 684, 20000000, BB_PANEL_FLAG_NONE, {8,9,10,11,12,13,14,15}, 8, BB_NOT_USED, 35, 40, 4, 18, 17,
+    16, BB_NOT_USED, 0, 1, BB_NOT_USED, 0, BB_NOT_USED, u8M5Matrix, sizeof(u8M5Matrix), 16, -1200}, // BB_PANEL_METALIO_PLUS
 };
 
 //
@@ -294,6 +299,10 @@ void Inkplate6PlusRowControl(void *pBBEP, int iMode);
 int Inkplate5V2EinkPower(void *pBBEP, int bOn);
 int Inkplate5V2IOInit(void *pBBEP);
 void Inkplate5V2RowControl(void *pBBEP, int iMode);
+// Metalio E-INK4 Plus
+int MetalioEinkPower(void *pBBEP, int bOn);
+int MetalioIOInit(void *pBBEP);
+void MetalioIODeInit(void *pBBEP);
 // Inkplate10 (9.7" 1200x825 panel, dual PCAL6416A expanders, TPS65186 PMIC)
 int Inkplate10EinkPower(void *pBBEP, int bOn);
 int Inkplate10IOInit(void *pBBEP);
@@ -321,6 +330,8 @@ const BBPANELPROCS panelProcs[] = {
 #endif // __LINUX__
     {IT8951EinkPower, NULL, NULL, IT8951IODeInit, NULL}, // BB_PANEL_IT8951
     {SensoriaEinkPower, SensoriaIOInit, SensoriaRowControl, SensoriaIODeInit, NULL}, // BB_PANEL_SENSORIA_C5
+    {NULL, NULL, NULL, NULL, NULL}, // BB_PANEL_M5PAPER (IT8951: set up by bbepInitIT8951)
+    {MetalioEinkPower, MetalioIOInit, EPDiyV7RowControl, MetalioIODeInit, NULL}, // BB_PANEL_METALIO_PLUS
 };
 
 uint8_t ioRegs[24]; // MCP23017 copy of I/O register state so that we can just write new bits
@@ -1254,6 +1265,146 @@ int EPDiyV7IOInit(void *pBBEP)
     return BBEP_SUCCESS;
 } /* EPDiyV7IOInit() */
 //
+// Metalio E-INK4 Plus (ESP32-S31). The TPS65185's VCOM_CTRL, PWRUP and WAKEUP
+// lines are TCA9555 (0x20) P0.0..P0.2 and its PWR_GOOD is P0.7; XOE, MODE and
+// BORDER are plain GPIOs. The board code powers the rails (P0.5 screen, P1.4
+// radio, which also feeds the TPS65185) before the panel starts, and owns the
+// other expander outputs, so port 0's latch is read-modify-written each time.
+// The power-up order, sequence registers and VCOM follow the vendor firmware.
+//
+#define METALIO_EXPANDER 0x20
+#define METALIO_TPS 0x68
+#define METALIO_TPS_LINES 0x07 // P0.0 VCOM_CTRL, P0.1 PWRUP, P0.2 WAKEUP
+#define METALIO_TPS_VCOM_CTRL 0x01
+#define METALIO_TPS_PWRUP 0x02
+#define METALIO_TPS_WAKEUP 0x04
+#define METALIO_TPS_PWR_GOOD 0x80 // P0.7 input
+#define METALIO_GPIO_MODE 19
+#define METALIO_GPIO_BORDER 37
+
+static int MetalioReadByte(uint8_t addr, uint8_t reg, uint8_t *pValue)
+{
+    if (!bbepI2CWrite(addr, &reg, 1)) return 0;
+    return bbepI2CRead(addr, pValue, 1) == 1;
+}
+
+static int MetalioWriteByte(uint8_t addr, uint8_t reg, uint8_t value)
+{
+    uint8_t ucTemp[2] = {reg, value};
+    return bbepI2CWrite(addr, ucTemp, 2);
+}
+
+// Sets the three TPS65185 control lines, leaving the rest of port 0 alone.
+// Retried: a lost write while powering down would leave VCOM on the glass.
+static int MetalioTpsLines(uint8_t lines)
+{
+    for (int attempt = 0; attempt < 3; attempt++) {
+        uint8_t u8Out;
+        if (MetalioReadByte(METALIO_EXPANDER, 0x02, &u8Out) &&
+            MetalioWriteByte(METALIO_EXPANDER, 0x02, (u8Out & ~METALIO_TPS_LINES) | (lines & METALIO_TPS_LINES))) {
+            return 1;
+        }
+        delay(2);
+    }
+    return 0;
+}
+
+static void MetalioPowerDown(FASTEPDSTATE *pState)
+{
+    gpio_set_level((gpio_num_t)pState->panelDef.ioOE, 0);
+    gpio_set_level((gpio_num_t)METALIO_GPIO_MODE, 0);
+    delayMicroseconds(12); // XOE low at least 12 us before the rails drop
+    MetalioTpsLines(METALIO_TPS_WAKEUP); // PWRUP and VCOM off: the rails ramp down
+    delay(1);
+    MetalioTpsLines(0); // WAKEUP off: the TPS65185 sleeps
+    gpio_set_level((gpio_num_t)pState->panelDef.ioSPV, 0);
+}
+
+static int MetalioPowerUpOnce(FASTEPDSTATE *pState)
+{
+    uint8_t u8Value = 0;
+    gpio_set_level((gpio_num_t)METALIO_GPIO_BORDER, 0);
+    gpio_set_level((gpio_num_t)pState->panelDef.ioOE, 0);
+    gpio_set_level((gpio_num_t)METALIO_GPIO_MODE, 0);
+    gpio_set_level((gpio_num_t)pState->panelDef.ioSPV, 1);
+    // WAKEUP with PWRUP low is standby, where the TPS65185 answers on I2C.
+    if (!MetalioTpsLines(METALIO_TPS_WAKEUP)) return 0;
+    delay(50);
+    if (!MetalioReadByte(METALIO_TPS, 0x10, &u8Value)) return 0; // REVID
+    if (!MetalioWriteByte(METALIO_TPS, 0x09, 0xE4) || !MetalioWriteByte(METALIO_TPS, 0x0A, 0x55)) return 0; // UPSEQ0/1
+    // The rising edge of PWRUP starts the boost converters.
+    if (!MetalioTpsLines(METALIO_TPS_WAKEUP | METALIO_TPS_PWRUP | METALIO_TPS_VCOM_CTRL)) return 0;
+    uint32_t started = millis();
+    u8Value = 0;
+    while (!(u8Value & METALIO_TPS_PWR_GOOD)) {
+        if (millis() - started > 200) return 0;
+        if (!MetalioReadByte(METALIO_EXPANDER, 0x00, &u8Value)) u8Value = 0;
+        delay(1);
+    }
+    const int vcom = pState->iVCOM / -10; // 10 mV steps: -1200 mV -> 120
+    if (!MetalioWriteByte(METALIO_TPS, 0x01, 0x3F) || // enable every rail
+        !MetalioWriteByte(METALIO_TPS, 0x04, (vcom >> 8) & 1) || !MetalioWriteByte(METALIO_TPS, 0x03, vcom & 0xff)) {
+        return 0;
+    }
+    started = millis();
+    u8Value = 0;
+    while ((u8Value & 0xfa) != 0xfa) { // every rail reports power good
+        if (millis() - started > 200) return 0;
+        if (!MetalioReadByte(METALIO_TPS, 0x0F, &u8Value)) u8Value = 0;
+        delay(1);
+    }
+    gpio_set_level((gpio_num_t)METALIO_GPIO_MODE, 1);
+    gpio_set_level((gpio_num_t)pState->panelDef.ioOE, 1);
+    return 1;
+}
+
+int MetalioEinkPower(void *pBBEP, int bOn)
+{
+    FASTEPDSTATE *pState = (FASTEPDSTATE *)pBBEP;
+    if (bOn == pState->pwr_on) return BBEP_SUCCESS;
+    if (bOn) {
+        // One attempt plus three full power cycles, as the vendor firmware does.
+        for (int attempt = 0; attempt < 4; attempt++) {
+            if (MetalioPowerUpOnce(pState)) {
+                pState->pwr_on = 1;
+                return BBEP_SUCCESS;
+            }
+            MetalioPowerDown(pState);
+            delay(100);
+        }
+        return BBEP_IO_ERROR;
+    }
+    MetalioPowerDown(pState);
+    pState->pwr_on = 0;
+    return BBEP_SUCCESS;
+} /* MetalioEinkPower() */
+
+int MetalioIOInit(void *pBBEP)
+{
+    FASTEPDSTATE *pState = (FASTEPDSTATE *)pBBEP;
+    const uint8_t pins[] = {pState->panelDef.ioSPV, pState->panelDef.ioCKV, pState->panelDef.ioSPH,
+                            pState->panelDef.ioLE, pState->panelDef.ioCL, pState->panelDef.ioOE,
+                            METALIO_GPIO_MODE, METALIO_GPIO_BORDER};
+    for (uint8_t pin : pins) {
+        gpio_hold_dis((gpio_num_t)pin); // a hold kept for deep sleep would pin the bus
+        bbepPinMode(pin, OUTPUT);
+        gpio_set_level((gpio_num_t)pin, 0);
+    }
+    bbepI2CInit((uint8_t)pState->panelDef.ioSDA, (uint8_t)pState->panelDef.ioSCL, pState->bit_bang);
+    // The TPS65185 stays asleep until the first refresh powers it up.
+    return MetalioTpsLines(0) ? BBEP_SUCCESS : BBEP_IO_ERROR;
+} /* MetalioIOInit() */
+
+void MetalioIODeInit(void *pBBEP)
+{
+    FASTEPDSTATE *pState = (FASTEPDSTATE *)pBBEP;
+    MetalioPowerDown(pState);
+    bbepPinMode(pState->panelDef.ioCKV, INPUT);
+    bbepPinMode(pState->panelDef.ioSPH, INPUT);
+    bbepPinMode(pState->panelDef.ioLE, INPUT);
+    bbepPinMode(pState->panelDef.ioCL, INPUT);
+} /* MetalioIODeInit() */
+//
 // Initialize the IO for the Sensoria ESP32-C5 PCB
 //
 int SensoriaIOInit(void *pBBEP)
@@ -1815,13 +1966,19 @@ int bbepIOInit(FASTEPDSTATE *pState)
 #else
     // Initialize the ESP32 LCD API to drive parallel data at high speed
     // The code forces the use of a D/C pin, so we must assign it to an unused GPIO on each device
-    s3_bus_config.dc_gpio_num = (gpio_num_t)pState->panelDef.ioDCDummy;
+    s3_bus_config.dc_gpio_num = pState->panelDef.ioDCDummy == BB_NOT_USED ? GPIO_NUM_NC : (gpio_num_t)pState->panelDef.ioDCDummy;
     s3_bus_config.wr_gpio_num = (gpio_num_t)pState->panelDef.ioCL;
     s3_bus_config.bus_width = pState->panelDef.bus_width;
     for (int i=0; i<pState->panelDef.bus_width; i++) {
         s3_bus_config.data_gpio_nums[i] = (gpio_num_t)pState->panelDef.data[i];
     }
-    ESP_ERROR_CHECK(esp_lcd_new_i80_bus(&s3_bus_config, &i80_bus));
+    {
+        const esp_err_t err = esp_lcd_new_i80_bus(&s3_bus_config, &i80_bus);
+        if (err != ESP_OK) { // report instead of aborting into a boot loop
+            ESP_LOGE("FastEPD", "esp_lcd_new_i80_bus failed: %s", esp_err_to_name(err));
+            return BBEP_IO_ERROR;
+        }
+    }
     s3_io_config.pclk_hz = pState->panelDef.bus_speed;
     if (pState->panelDef.flags & BB_PANEL_FLAG_SLOW_SPH) {
         bSlowSPH = 1;
@@ -1829,7 +1986,13 @@ int bbepIOInit(FASTEPDSTATE *pState)
     } else {
         s3_io_config.cs_gpio_num = (gpio_num_t)pState->panelDef.ioSPH;
     }
-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_i80(i80_bus, &s3_io_config, &io_handle));
+    {
+        const esp_err_t err = esp_lcd_new_panel_io_i80(i80_bus, &s3_io_config, &io_handle);
+        if (err != ESP_OK) {
+            ESP_LOGE("FastEPD", "esp_lcd_new_panel_io_i80 failed: %s", esp_err_to_name(err));
+            return BBEP_IO_ERROR;
+        }
+    }
 #endif // S3/C5
 #endif // !__LINUX__
     }

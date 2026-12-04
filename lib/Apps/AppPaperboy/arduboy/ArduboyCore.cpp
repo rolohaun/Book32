@@ -7,6 +7,7 @@
 #include "ArduboyCompat.h"
 #include "ArduboyCore.h"
 #include "ArduboyGames.h"
+#include "AvrCore.h"
 #include <Adafruit_GFX.h>
 
 namespace inkarduboy {
@@ -180,6 +181,14 @@ using namespace inkarduboy;
 
 namespace {
 String paths[ARDUBOY_GAME_COUNT];
+bool hexGame = false;  // an uploaded .hex game runs on the AVR emulator
+const char* openError = "Unknown Arduboy game";
+// Inkade bits (A 1, B 2, Right 16, Left 32, Up 64, Down 128) as Arduboy2
+// buttons. Inkade's A is the right-hand button, the Arduboy's B.
+uint8_t arduboyButtons(uint16_t pad) {
+    return (pad & 1 ? B_BUTTON : 0) | (pad & 2 ? A_BUTTON : 0) | (pad & 0x10 ? RIGHT_BUTTON : 0) |
+           (pad & 0x20 ? LEFT_BUTTON : 0) | (pad & 0x40 ? UP_BUTTON : 0) | (pad & 0x80 ? DOWN_BUTTON : 0);
+}
 }
 
 unsigned inkArduboyCount(void) { return ARDUBOY_GAME_COUNT; }
@@ -201,6 +210,8 @@ int inkArduboyFind(const char* path) {
 }
 
 bool inkArduboyOpen(unsigned index) {
+    inkArduboyClose();
+    openError = "Unknown Arduboy game";
     if (index >= ARDUBOY_GAME_COUNT) return false;
     game = &ARDUBOY_GAMES[index];
     needsSetup = true;
@@ -216,20 +227,44 @@ bool inkArduboyOpen(unsigned index) {
     return true;
 }
 
-void inkArduboyClose(void) { game = nullptr; toneCount = 0; }
+bool inkArduboyOpenHex(const uint8_t* hex, size_t bytes) {
+    inkArduboyClose();
+    const char* error = inkAvrOpen(hex, bytes);
+    if (error) { openError = error; return false; }
+    hexGame = true;
+    return true;
+}
+
+const char* inkArduboyError(void) { return openError; }
+
+void inkArduboyClose(void) {
+    if (hexGame) inkAvrClose();
+    hexGame = false;
+    game = nullptr; toneCount = 0;
+}
 
 // Games read the save in setup(), so it runs on the first frame, after
 // Inkade has filled the EEPROM from the save file.
 bool inkArduboyFrame(uint16_t pad, uint8_t* shades) {
+    if (hexGame) {
+        inkAvrRun(arduboyButtons(pad), INK_AVR_HZ / 1000000U * inkArduboyPeriod());
+        return shades ? inkArduboyImage(shades) : true;  // no picture for a frame not shown
+    }
     if (!game) return false;
     if (needsSetup) { needsSetup = false; game->setup(); }
     // Inkade bits: A 1, B 2, Select 4, Start 8, Right 16, Left 32, Up 64, Down 128.
-    live = (pad & 1 ? B_BUTTON : 0) | (pad & 2 ? A_BUTTON : 0) | (pad & 0x10 ? RIGHT_BUTTON : 0) |
-              (pad & 0x20 ? LEFT_BUTTON : 0) | (pad & 0x40 ? UP_BUTTON : 0) | (pad & 0x80 ? DOWN_BUTTON : 0);
+    live = arduboyButtons(pad);
     frameDue = true;
     game->loop();
     frameDue = false;
-    return inkArduboyImage(shades);
+    return shades ? inkArduboyImage(shades) : true;
+}
+
+void inkArduboyPixels(uint8_t* out) {
+    if (hexGame) { inkAvrPixels(out); return; }
+    for (int y = 0; y < SCREEN_H; ++y)
+        for (int x = 0; x < SCREEN_W; ++x)
+            *out++ = (Arduboy2Base::sBuffer[(y >> 3) * SCREEN_W + x] >> (y & 7)) & 1;
 }
 
 bool inkArduboyImage(uint8_t* shades) {
@@ -238,6 +273,14 @@ bool inkArduboyImage(uint8_t* shades) {
     // the board's game window then scales whole.
     constexpr int PITCH = 160, LEFT = (160 - SCREEN_W) / 2, TOP = (144 - SCREEN_H) / 2;
     memset(shades, 0, 160 * 144);
+    if (hexGame) {
+        static uint8_t pixels[SCREEN_W * SCREEN_H];
+        inkAvrPixels(pixels);
+        for (int y = 0; y < SCREEN_H; ++y)
+            for (int x = 0; x < SCREEN_W; ++x)
+                shades[(TOP + y) * PITCH + LEFT + x] = pixels[y * SCREEN_W + x] ? 3 : 0;
+        return true;
+    }
     // Lit Arduboy pixels are ink on the paper's white.
     for (int y = 0; y < SCREEN_H; ++y)
         for (int x = 0; x < SCREEN_W; ++x)
@@ -247,15 +290,18 @@ bool inkArduboyImage(uint8_t* shades) {
 }
 
 unsigned inkArduboyToneHz(void) {
+    if (hexGame) return inkAvrToneHz();
     return game && toneCount && Arduboy2Audio::enabled() ? 1000000U / (toneCount + 1U) : 0;
 }
 
 uint8_t* inkArduboyRam(size_t* bytes) {
+    if (hexGame) return inkAvrEeprom(bytes);
     *bytes = game ? sizeof(eeprom) : 0;
     return game ? eeprom : nullptr;
 }
 
-unsigned inkArduboyPeriod(void) { return 1000000U / frameRate; }
+// A .hex game keeps its own frame rate: Inkade runs the chip in 60 Hz slices.
+unsigned inkArduboyPeriod(void) { return hexGame ? 16667U : 1000000U / frameRate; }
 
-const char* inkArduboyName(void) { return game ? game->title : "Arduboy"; }
+const char* inkArduboyName(void) { return hexGame ? "ATmega32U4 / Arduboy" : game ? game->title : "Arduboy"; }
 #endif

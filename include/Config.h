@@ -1,29 +1,47 @@
 #pragma once
 
 #if defined(BOARD_LILYGO_T5S3_PRO)
-#define SYSTEM_VERSION "1.4.8"
+#define SYSTEM_VERSION "1.4.9"
 #define DEVICE_NAME "LILYGO T5 E-Paper S3 Pro Lite (H752-01)"
 #define SLEEP_TIMEOUT_DEFAULT_MINUTES 10
+#elif defined(BOARD_METALIO_EINK4_PLUS)
+#define SYSTEM_VERSION "1.4.9"
+#define DEVICE_NAME "Metalio E-INK4 Plus"
+#define SLEEP_TIMEOUT_DEFAULT_MINUTES 10
 #elif defined(BOARD_SEEED_STICKY)
-#define SYSTEM_VERSION "1.4.8"
+#define SYSTEM_VERSION "1.4.9"
 #define DEVICE_NAME "Seeed Studio Sticky"
 #define SLEEP_TIMEOUT_DEFAULT_MINUTES 10
 #else
-#define SYSTEM_VERSION "1.4.8"
+#define SYSTEM_VERSION "1.4.9"
 #define DEVICE_NAME "Book32"
 #define SLEEP_TIMEOUT_DEFAULT_MINUTES 10
+#endif
+
+// Boards with a raw parallel panel driven by FastEPD (LilygoDisplay canvas UI,
+// bezel/side keys, 16-gray images). Board-specific hardware stays behind each
+// board's own macro.
+#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_METALIO_EINK4_PLUS)
+#define BOOK32_PARALLEL_EPD 1
+#else
+#define BOOK32_PARALLEL_EPD 0
 #endif
 
 #if defined(BOARD_LILYGO_T5S3_PRO)
 #define SLEEP_CONFIG_VERSION 3
 #define SLEEP_MESSAGE_DEFAULT "Press BOOT to wake"
+#elif defined(BOARD_METALIO_EINK4_PLUS)
+// Sleep cuts the board's power; the power key cold-boots it.
+#define SLEEP_CONFIG_VERSION 3
+#define SLEEP_MESSAGE_DEFAULT "Press power to wake"
 #elif defined(BOARD_SEEED_STICKY)
 #define SLEEP_CONFIG_VERSION 2
 #define SLEEP_MESSAGE_DEFAULT "Press power to wake"
 #else
 // Book32 v3: idle sleep became on-by-default (10 min); see loadSleepSettings().
 #define SLEEP_CONFIG_VERSION 3
-#define SLEEP_MESSAGE_DEFAULT "Press power to wake"
+// The Book32 has one button and no power key.
+#define SLEEP_MESSAGE_DEFAULT "Press button to wake"
 #endif
 
 // Offline management hotspot (SoftAP). When the device can't reach a known
@@ -36,6 +54,9 @@
 #if defined(BOARD_LILYGO_T5S3_PRO)
 #define SCREEN_WIDTH 524
 #define SCREEN_HEIGHT 944
+#elif defined(BOARD_METALIO_EINK4_PLUS)
+#define SCREEN_WIDTH 668
+#define SCREEN_HEIGHT 1200
 #else
 #define SCREEN_WIDTH 480
 #define SCREEN_HEIGHT 800
@@ -43,13 +64,18 @@
 #if defined(BOARD_LILYGO_T5S3_PRO)
 #define PANEL_WIDTH 960
 #define PANEL_HEIGHT 540
+#elif defined(BOARD_METALIO_EINK4_PLUS)
+#define PANEL_WIDTH 1216
+#define PANEL_HEIGHT 684
 #else
 #define PANEL_WIDTH SCREEN_HEIGHT
 #define PANEL_HEIGHT SCREEN_WIDTH
 #endif
 #define FONT_SIZE_DEFAULT 28
 #define READER_FULL_REFRESH_INTERVAL_DEFAULT 15
-#if defined(BOARD_SEEED_STICKY) || defined(BOARD_LILYGO_T5S3_PRO)
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#define READER_FONT_SIZE_DEFAULT 22  // ~297 ppi: 18 would read smaller than the LILYGO's
+#elif defined(BOARD_SEEED_STICKY) || defined(BOARD_LILYGO_T5S3_PRO)
 #define READER_FONT_SIZE_DEFAULT 18
 #else
 #define READER_FONT_SIZE_DEFAULT 9
@@ -76,6 +102,31 @@
 #define BOOK32_HAS_BUZZER 0
 #define OTA_FIRMWARE_ASSET "inkdeck-lilygo-firmware.bin"
 #define OTA_FILESYSTEM_ASSET "inkdeck-lilygo-littlefs.bin"
+#elif defined(BOARD_METALIO_EINK4_PLUS)
+// Pockeink / Metalio E-INK4 Plus, ESP32-S31, board rev 1.3/1.4. Pins follow the
+// vendor's config.h (CloudZao/Metalio-E-INK4-Plus) as used by CrossPoint.
+// The panel, TPS65185 and expander wiring lives in FastEPD (BB_PANEL_METALIO_PLUS)
+// and MetalioBoard.
+#define PIN_BUTTON 61 // BOOT key: select/back; hold 2s to sleep
+#define TOUCH_SDA 0   // shared I2C: expander, touch, PMIC, gauge, charger, RTC, IMU
+#define TOUCH_SCL 1
+#define TOUCH_INT 5   // FT6336U; reset is on expander P1.2
+#define PIN_FRONTLIGHT_COOL 6
+#define PIN_FRONTLIGHT_WARM 7
+#define SD_MMC_CLK 24
+#define SD_MMC_CMD 25
+#define SD_MMC_D0 20
+#define SD_MMC_D1 21
+#define SD_MMC_D2 22
+#define SD_MMC_D3 23
+#define BOOK32_HAS_TOUCH 1
+#define BOOK32_HAS_SD 1
+#define BOOK32_HAS_BUZZER 0
+#ifndef BOOK32_HAS_GAMEPAD
+#define BOOK32_HAS_GAMEPAD 0  // NimBLE 1.4 has no ESP32-S31 support
+#endif
+#define OTA_FIRMWARE_ASSET "inkdeck-metalio-firmware.bin"
+#define OTA_FILESYSTEM_ASSET "inkdeck-metalio-littlefs.bin"
 #elif defined(BOARD_SEEED_STICKY)
 // Seeed reTerminal E1002 / Sticky 3.97" (SSD1677)
 #define PIN_BUTTON       4
@@ -145,11 +196,23 @@
 #define OTA_FILESYSTEM_ASSET "littlefs.bin"
 #endif
 
+// Bluetooth LE gamepads (NimBLE). Boards without a supported BLE stack set 0.
+#ifndef BOOK32_HAS_GAMEPAD
+#define BOOK32_HAS_GAMEPAD 1
+#endif
+
 // Inkade (Game Boy / NES) runs on the touch boards with fast video drivers.
 #if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY)
 #define BOOK32_HAS_INKBOY 1
 #else
 #define BOOK32_HAS_INKBOY 0
+#endif
+
+// Every finger held (InputMgr::heldTouches): game controls and pinch zoom.
+#if BOOK32_HAS_INKBOY || defined(BOARD_METALIO_EINK4_PLUS)
+#define BOOK32_HAS_MULTITOUCH 1
+#else
+#define BOOK32_HAS_MULTITOUCH 0
 #endif
 
 // Page books in the eReader (CBZ manga, and PDFs converted when uploaded),
@@ -162,7 +225,7 @@
 
 // Live frames while a gesture moves a page (StickyDisplay / LilygoDisplay
 // liveBegin, liveFrame, liveEnd).
-#if BOOK32_HAS_PAGE_BOOKS && (defined(BOARD_SEEED_STICKY) || defined(BOARD_LILYGO_T5S3_PRO))
+#if BOOK32_HAS_PAGE_BOOKS && (defined(BOARD_SEEED_STICKY) || BOOK32_PARALLEL_EPD)
 #define BOOK32_HAS_LIVE_VIEW 1
 #else
 #define BOOK32_HAS_LIVE_VIEW 0
@@ -173,6 +236,23 @@
 #define INKADE_INKBOY_VIDEO 1
 #else
 #define INKADE_INKBOY_VIDEO 0
+#endif
+
+// Idle power on the touch boards (Sticky, LILYGO, Metalio): every app, not only
+// the reader, drops to 80 MHz 1.5 s after the last input (games excepted), and
+// the main loop then rests 10 ms per pass instead of spinning.
+#if BOOK32_HAS_TOUCH
+#define BOOK32_IDLE_ALL_APPS 1
+#else
+#define BOOK32_IDLE_ALL_APPS 0
+#endif
+
+// CPU clock while busy (BatteryMgr idles the reader at 80 MHz). The S31 needs
+// 320 MHz to keep the parallel panel's line data flowing while it draws.
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#define CPU_FULL_SPEED_MHZ 320
+#else
+#define CPU_FULL_SPEED_MHZ 240
 #endif
 
 // Boot diagnostics

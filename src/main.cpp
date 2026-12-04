@@ -1,3 +1,8 @@
+#include "Config.h"
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#include "MetalioBoard.h"
+#include <esp_wifi.h>
+#endif
 #include <Arduino.h>
 #include <WiFi.h>
 #include "Config.h"
@@ -158,6 +163,20 @@ void setup() {
     // display releases the frontlight's own hold).
     for (int pin : {TOUCH_RST, 1, 46, SD_CS}) gpio_hold_dis(static_cast<gpio_num_t>(pin));
 #endif
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Every boot is a power-on (sleep cuts the board's power). Turn the screen,
+    // SD and radio rails on before storage or the display start.
+    setCpuFrequencyMhz(CPU_FULL_SPEED_MHZ);
+    MetalioBoard::begin();
+    // The S31's Wi-Fi driver is pre-release: at full transmit power, access
+    // points dropped the board seconds after it joined (CrossPoint measured
+    // this). Each time the station starts: 15 dBm, no modem sleep, 802.11b/g/n.
+    WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) {
+        WiFi.setTxPower(WIFI_POWER_15dBm);
+        WiFi.setSleep(false);
+        esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
+    }, ARDUINO_EVENT_WIFI_STA_START);
+#endif
 #if defined(BOARD_SEEED_STICKY)
     const bool wokeFromPowerButton =
         esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1;
@@ -301,4 +320,9 @@ void loop() {
     BatteryMgr::getInstance().update();  // Check charging state and critical battery
     BatteryMgr::getInstance().drawStatusIndicator();  // Update charging indicator on e-ink (partial)
     DisplayMgr::getInstance().update();  // Power the panel down between updates
+#if BOOK32_IDLE_ALL_APPS
+    // Idle (no input for 1.5 s, at 80 MHz): rest between passes instead of
+    // spinning. Input is still polled 100 times a second.
+    if (BatteryMgr::getInstance().cpuReduced()) vTaskDelay(pdMS_TO_TICKS(10));
+#endif
 }

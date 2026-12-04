@@ -325,7 +325,7 @@ async function fetchRoms() {
         if (requestId !== romListRequest || romUploading || romDeleting) return;
         if (!response.ok) throw new Error(data.error || 'Unable to load ROMs.');
         list.replaceChildren();
-        if (!data.roms.length) list.textContent = 'No ROMs yet. Upload a Game Boy or NES ROM.';
+        if (!data.roms.length) list.textContent = 'No ROMs yet. Upload a Game Boy or NES ROM, or an Arduboy .hex game.';
         for (const rom of data.roms) {
             const row = document.createElement('div'); row.className = 'rom-row';
             const name = document.createElement('span'); name.textContent = rom.name;
@@ -380,7 +380,7 @@ function uploadRom() {
     const file = input.files[0];
     const status = document.getElementById('rom-status');
     const progress = document.getElementById('rom-progress');
-    if (!file || !/\.(gb|gbc|nes)$/i.test(file.name)) { status.textContent = 'Choose a .gb/.gbc or .nes ROM first.'; return; }
+    if (!file || !/\.(gb|gbc|nes|hex)$/i.test(file.name)) { status.textContent = 'Choose a .gb/.gbc or .nes ROM, or an Arduboy .hex game, first.'; return; }
     const isGb = /\.(gb|gbc)$/i.test(file.name);
     const minimum = isGb ? 32768 : 16400;
     const maximum = Math.min(romMaxBytes, isGb ? 8 * 1024 * 1024 : 2 * 1024 * 1024);
@@ -414,6 +414,114 @@ function uploadRom() {
 }
 
 // === Ereader Book Management ===
+let libraryBooks = [];
+let chapterRequest = 0;  // the newest chapter panel; older polls give up
+
+// The device reads the chapter list from the book on its main loop, so the
+// first request queues it (202) and the page polls until it is ready.
+async function openChapters(index) {
+    const book = libraryBooks[index];
+    if (!book) return;
+    const request = ++chapterRequest;
+    const panel = document.getElementById('chapter-panel');
+    const list = document.getElementById('chapter-list');
+    const status = document.getElementById('chapter-status');
+    document.getElementById('chapter-book').textContent = book.name;
+    list.replaceChildren();
+    status.textContent = 'Reading the chapters from the book…';
+    status.style.color = '';
+    panel.hidden = false;
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+    const file = encodeURIComponent(book.filename);
+    const deadline = Date.now() + 60000;
+    let first = true;
+    while (Date.now() < deadline) {
+        let res;
+        try {
+            res = await fetch(`/api/chapters?file=${file}${first ? '&start=1' : ''}`);
+        } catch (e) {
+            if (request !== chapterRequest) return;
+            status.textContent = 'Lost the connection to InkDeck. Return it to the library and try again.';
+            status.style.color = 'var(--danger)';
+            return;
+        }
+        first = false;
+        if (request !== chapterRequest) return;
+        if (res.status === 202) {
+            await new Promise(resolve => setTimeout(resolve, 700));
+            if (request !== chapterRequest) return;
+            continue;
+        }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.status !== 'ok') {
+            status.textContent = data.message || 'Could not read the chapters.';
+            status.style.color = 'var(--danger)';
+            return;
+        }
+        showChapterList(book, data);
+        return;
+    }
+    if (request === chapterRequest) {
+        status.textContent = 'InkDeck took too long to read this book. Try again.';
+        status.style.color = 'var(--danger)';
+    }
+}
+
+// Some books title their chapters "1", "2", ...: show those as "Chapter 1".
+function chapterLabel(chapter) {
+    return /^\d+$/.test(chapter.title) ? `Chapter ${chapter.title}` : chapter.title;
+}
+
+function showChapterList(book, data) {
+    const list = document.getElementById('chapter-list');
+    const status = document.getElementById('chapter-status');
+    if (data.title) document.getElementById('chapter-book').textContent = data.title;
+    if (!data.chapters || data.chapters.length === 0) {
+        status.textContent = 'This book has no chapters to choose from.';
+        return;
+    }
+    // The chapter being read: the last listed one at or before the saved section.
+    let currentIndex = -1;
+    data.chapters.forEach((chapter, i) => { if (data.current >= 0 && chapter.index <= data.current) currentIndex = i; });
+    status.textContent = currentIndex >= 0 ? 'Pick a chapter to start from. The marked one is where you are now.'
+                                           : 'Pick a chapter to start from.';
+    status.style.color = '';
+    list.replaceChildren(...data.chapters.map((chapter, i) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'chapter-item' + (i === currentIndex ? ' current' : '');
+        button.textContent = chapterLabel(chapter);
+        button.onclick = () => startAtChapter(book, chapter, button);
+        return button;
+    }));
+}
+
+async function startAtChapter(book, chapter, button) {
+    const status = document.getElementById('chapter-status');
+    status.textContent = 'Saving…';
+    status.style.color = '';
+    try {
+        const res = await fetch(`/api/chapter/start?file=${encodeURIComponent(book.filename)}&chapter=${chapter.index}`,
+                                { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.status !== 'ok') throw new Error(data.message || 'Could not save the chapter.');
+        document.querySelectorAll('#chapter-list .chapter-item.current').forEach(item => item.classList.remove('current'));
+        button.classList.add('current');
+        status.textContent = `Done. Open "${book.name}" on your InkDeck and it starts at "${chapterLabel(chapter)}".`;
+        status.style.color = 'var(--accent)';
+        getReaderProgress();
+    } catch (e) {
+        status.textContent = e.message;
+        status.style.color = 'var(--danger)';
+    }
+}
+
+function closeChapters() {
+    chapterRequest++;
+    document.getElementById('chapter-panel').hidden = true;
+}
+
 async function fetchBooks() {
     const bookList = document.getElementById('book-list');
     bookList.innerHTML = '<p>Loading...</p>';
@@ -422,14 +530,17 @@ async function fetchBooks() {
         const res = await fetch('/api/books');
         const data = await res.json();
 
+        libraryBooks = data.books || [];
         if (data.books && data.books.length > 0) {
-            bookList.innerHTML = data.books.map(book => {
+            bookList.innerHTML = data.books.map((book, index) => {
                 const isFont = book.filename.endsWith('.ttf');
                 const isPages = book.filename.endsWith('.cbz');
+                const isEpub = book.filename.toLowerCase().endsWith('.epub');
                 return `
                 <div class="book-item">
                     <span class="book-title">${isFont ? '📂 [Font] ' : isPages ? '🖼️ ' : '📖 '}${book.name}</span>
                     <span class="book-size">${Math.round(book.size / 1024)} KB</span>
+                    ${isEpub ? `<button class="btn-edit" onclick="openChapters(${index})">Chapters</button>` : ''}
                     <button class="btn-delete" onclick="deleteBook('${book.filename}', '${book.name}')">Delete</button>
                 </div>
             `}).join('');
@@ -919,7 +1030,6 @@ function getSleepSettings() {
                 document.getElementById('sleep-message').value = data.sleepMessage;
             }
             document.getElementById('sleep-screen').value = ['message', 'coverOnly'].includes(data.sleepScreen) ? data.sleepScreen : 'cover';
-            if (data.defaultSleepMessage) document.getElementById('sleep-message').placeholder = data.defaultSleepMessage;
         })
         .catch(error => console.error('Error loading sleep settings:', error));
 }

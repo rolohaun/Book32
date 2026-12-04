@@ -6,7 +6,7 @@
 #include <freertos/task.h>
 #include <functional>
 #include "Config.h"
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
 #include "DebouncedPress.h"
 #endif
 #if BOOK32_HAS_TOUCH
@@ -29,7 +29,7 @@ public:
     void init();
     void update();
     void prepareForSleep();
-#if BOOK32_HAS_INKBOY
+#if BOOK32_HAS_MULTITOUCH
     // Every finger currently down, for held/multi-touch game controls.
     struct TouchPoint { uint16_t x, y; };
     uint8_t heldTouches(TouchPoint* points) const;
@@ -71,7 +71,7 @@ private:
     uint16_t _touchLastY = 0;
     unsigned long _touchStartedAt = 0;
 #endif
-#if BOOK32_HAS_INKBOY
+#if BOOK32_HAS_MULTITOUCH
     TouchPoint _points[5] = {};
     TouchPoint _injected = {};
     volatile unsigned long _injectedUntil = 0;
@@ -84,9 +84,12 @@ private:
 #endif
     String _serialLine;
     SerialHandler serialHandler;
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     DebouncedPress _frontlightButton;
     uint32_t _frontlightPolledAt = 0;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    uint16_t _metalioKeysHeld = 0xFFFF;  // first poll: keys held since power-on are not presses
+#endif
     void pollFrontlightButton();
     void mappedButton(bool front);
 #endif

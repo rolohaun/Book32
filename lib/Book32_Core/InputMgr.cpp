@@ -2,10 +2,13 @@
 #include "BatteryMgr.h"
 #include "DisplayMgr.h"
 #include <cstdlib>
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
 #include <Wire.h>
 #include "LilygoControls.h"
 #include "StickyGrayImage.h"
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#include "MetalioBoard.h"
+#endif
 #endif
 #include "AppMgr.h"
 #include "GamepadMgr.h"
@@ -31,7 +34,7 @@ InputMgr& InputMgr::getInstance() {
 }
 
 void InputMgr::init() {
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     LilygoControls::instance().init();
 #endif
     btn.setDebounceMs(30);
@@ -67,7 +70,7 @@ void InputMgr::init() {
     touch.begin();
 #endif
 
-#if !defined(BOARD_LILYGO_T5S3_PRO)
+#if !BOOK32_PARALLEL_EPD
     if (!_taskHandle) {
         BaseType_t result = xTaskCreatePinnedToCore(
             inputTask, "InputPoll", 4096, this, 2, &_taskHandle, 1);
@@ -99,7 +102,7 @@ void InputMgr::pollSerialCommands() {
             Serial.printf("Serial: tap %d %d\n", x, y);
         }
 #endif
-#if BOOK32_HAS_INKBOY
+#if BOOK32_HAS_MULTITOUCH
         else if (!strncmp(line, "pinch ", 6) || !strncmp(line, "drag ", 5)) {
             // pinch CX CY FROM TO MS: two fingers FROM..TO apart around (CX, CY).
             // drag X0 Y0 X1 Y1 MS: one finger from (X0, Y0) to (X1, Y1).
@@ -137,7 +140,7 @@ void InputMgr::pollSerialCommands() {
             Serial.printf("Serial: cover %s\n", BatteryMgr::getInstance().previewSleepCover() ? "drawn" : "unavailable");
             return;
         }
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
         else if (!strcmp(line, "gray ramp")) {
             // The 16 native gray levels as labelled bands, 0 (top) to 15,
             // for measuring the panel's tone response. Each band's ends stay
@@ -168,6 +171,17 @@ void InputMgr::pollSerialCommands() {
             return;
         }
 #endif
+        else if (sscanf(line, "cpu %d", &x) == 1) {
+            // Test hook: the CPU clock (80, 160 or 240 MHz) until something changes it.
+            setCpuFrequencyMhz(x);
+            Serial.printf("Serial: cpu %u MHz\n", unsigned(getCpuFrequencyMhz()));
+        }
+        else if (!strncmp(line, "app ", 4)) {
+            _serialLine = "";
+            Serial.printf("Serial: app %s\n", line + 4);
+            AppMgr::getInstance().switchTo(line + 4);
+            return;
+        }
         else if (!strcmp(line, "sleep")) {
             _serialLine = "";
             Serial.println("Serial: sleep");
@@ -192,7 +206,7 @@ void InputMgr::update() {
         case 5: enqueueAction(INPUT_HOME); break;
         }
     });
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     LilygoControls::instance().apply();
     pollFrontlightButton();
 #endif
@@ -347,7 +361,7 @@ void InputMgr::pollTouch() {
     bool touching = false;
     uint16_t nativeX = 0;
     uint16_t nativeY = 0;
-#if BOOK32_HAS_INKBOY
+#if BOOK32_HAS_MULTITOUCH
     // LILYGO polls on the display-owning loop (all H752-01 peripherals share
     // Wire); Sticky polls from the input task. Both keep every held finger.
     uint16_t nx[5], ny[5];
@@ -356,7 +370,7 @@ void InputMgr::pollTouch() {
     if (!touch.readPoints(nx, ny, count, homePressed)) return;
     _pointCount = 0;
     _pointsAt = millis();
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
     if (homePressed) {
         _touchDown = false; // Cancel any pending screen tap; bezel is separate.
         mappedButton(true);
@@ -406,11 +420,27 @@ void InputMgr::pollTouch() {
 #endif
 }
 
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if BOOK32_PARALLEL_EPD
 void InputMgr::pollFrontlightButton() {
     const uint32_t now = millis();
     if (uint32_t(now - _frontlightPolledAt) < 20) return;
     _frontlightPolledAt = now;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Bezel PREV / NEXT (touch controller) and the expander's side keys, on the
+    // display-owning loop like every other I2C device. Keys act on press.
+    if (const uint8_t bezel = touch.takeBezelPress()) {
+        BatteryMgr::getInstance().resetIdleTimer();
+        enqueueAction(bezel == 2 ? INPUT_PREV : INPUT_NEXT);
+    }
+    const uint16_t held = MetalioBoard::heldKeys();
+    const uint16_t pressed = held & ~_metalioKeysHeld;
+    _metalioKeysHeld = held;
+    if (!pressed) return;
+    BatteryMgr::getInstance().resetIdleTimer();
+    if (pressed & (1u << MetalioBoard::PIN_VOLUME_UP)) enqueueAction(INPUT_PREV);
+    if (pressed & (1u << MetalioBoard::PIN_VOLUME_DOWN)) enqueueAction(INPUT_NEXT);
+    if (pressed & (1u << MetalioBoard::PIN_POWER_KEY)) enqueueAction(INPUT_POWER_SLEEP);
+#else
     // Run only on the display-owning loop, never a second I2C task. FastEPD
     // already configures IO1_2 as input; do not touch its cached power outputs.
     Wire.beginTransmission(FRONTLIGHT_BUTTON_I2C_ADDRESS);
@@ -425,6 +455,7 @@ void InputMgr::pollFrontlightButton() {
     if (_frontlightButton.update(valid, pressed, now)) {
         mappedButton(false);
     }
+#endif
 }
 
 void InputMgr::mappedButton(bool front) {
@@ -441,7 +472,7 @@ void InputMgr::mappedButton(bool front) {
 
 #endif
 
-#if BOOK32_HAS_INKBOY
+#if BOOK32_HAS_MULTITOUCH
 uint8_t InputMgr::heldTouches(TouchPoint* points) const {
     uint8_t count = millis() - _pointsAt > 250 ? 0 : _pointCount;
     for (uint8_t i = 0; i < count; ++i) points[i] = _points[i];

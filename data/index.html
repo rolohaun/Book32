@@ -24,12 +24,12 @@
                     <li><button data-tab="settings" onclick="showTab('settings')"><span>⚙</span>Settings</button></li>
                 </ul>
             </nav>
-            <div class="version">InkDeck v<span id="version-display">1.4.9</span></div>
+            <div class="version">InkDeck v<span id="version-display">1.5.0</span></div>
         </aside>
 
         <main class="content">
             <header class="top-bar">
-                <div class="page-brand">InkDeck <span>device manager</span></div>
+                <div class="page-brand">InkDeck <span id="device-name">device manager</span></div>
                 <div class="battery-status" aria-label="Battery status"><span id="header-voltage">--</span><i class="battery-icon" id="battery-icon" data-level="100"></i></div>
             </header>
 
@@ -53,14 +53,7 @@
                             <label class="choice-card font-choice" for="font-open-sans"><input type="radio" id="font-open-sans" name="font-family" value="openSans" checked><span class="choice-check">✓</span><span class="font-preview open-sans-preview">Ag</span><strong>Open Sans</strong><small>Clean and highly readable</small></label>
                         </div>
                     </fieldset>
-                    <fieldset class="choice-fieldset">
-                        <legend>Reading size</legend>
-                        <div class="choice-grid three-up">
-                            <label class="choice-card size-choice" for="font-small"><input type="radio" id="font-small" name="font-size" value="9"><span class="choice-check">✓</span><span class="size-preview small">Aa</span><strong>Small</strong></label>
-                            <label class="choice-card size-choice" for="font-medium"><input type="radio" id="font-medium" name="font-size" value="12" checked><span class="choice-check">✓</span><span class="size-preview medium">Aa</span><strong>Medium</strong></label>
-                            <label class="choice-card size-choice" for="font-large"><input type="radio" id="font-large" name="font-size" value="18"><span class="choice-check">✓</span><span class="size-preview large">Aa</span><strong>Large</strong></label>
-                        </div>
-                    </fieldset>
+                    <div class="inline-setting"><div><label for="font-px">Reading size</label><p>Text height in pixels. Open Sans uses any size; FreeSans uses the nearest of 18, 24 or 35. Also in the menu inside a book: tap the middle of a page.</p></div><div class="number-control size-control"><input type="range" id="font-px-range" min="18" max="80" value="24" aria-label="Reading size"><input type="number" id="font-px" min="18" max="80" value="24"><span>px</span></div></div>
                     <fieldset class="choice-fieldset">
                         <legend>Reading footer</legend>
                         <div class="choice-grid three-up">
@@ -106,7 +99,7 @@
                         <div id="rom-status" class="status-msg" role="status" aria-live="polite"></div>
                     </article>
                     <article class="card section-card">
-                        <div class="card-heading"><div><h2>Your games</h2><p>Open Inkade on the device after uploading. Wi-Fi is paused while that app is open; return to the home screen to upload more.</p><p>InkDeck is open-source software. Game Boy/GBC and NES support save slots and automatic resume. <a href="https://github.com/rolohaun/Book32/tree/v1.4.9" target="_blank" rel="noopener noreferrer">Complete source and license notices</a>.</p></div></div>
+                        <div class="card-heading"><div><h2>Your games</h2><p>Open Inkade on the device after uploading. Wi-Fi is paused while that app is open; return to the home screen to upload more.</p><p>InkDeck is open-source software. Game Boy/GBC and NES support save slots and automatic resume. <a href="https://github.com/rolohaun/Book32/tree/v1.5.0" target="_blank" rel="noopener noreferrer">Complete source and license notices</a>.</p></div></div>
                         <button id="rom-refresh-button" class="btn secondary" onclick="fetchRoms()">Refresh list</button>
                         <p class="hint">Deleting a ROM keeps its saved games. Upload the same filename again to reuse them.</p>
                         <div id="rom-list"><p class="hint">Choose this tab to load your games.</p></div>
@@ -203,13 +196,13 @@
                     <div class="action-row"><button id="lilygo-settings-save" class="btn secondary" onclick="saveLilygoControls()">Save light &amp; buttons</button><div id="lilygo-settings-status" class="status-msg" role="status"></div></div>
                 </article>
                 <article class="card section-card update-card">
-                    <div class="card-heading"><div><h2>Software update</h2><p>Currently running InkDeck <span id="current-ver">1.4.9</span>.</p></div><span class="version-badge">InkDeck</span></div>
+                    <div class="card-heading"><div><h2>Software update</h2><p>Currently running InkDeck <span id="current-ver">1.5.0</span>.</p></div><span class="version-badge">InkDeck</span></div>
                     <div id="update-status" class="status-msg" role="status"></div>
                     <div id="update-buttons"><button id="check-update-btn" class="btn secondary" onclick="checkUpdate()">Check for updates</button><button id="update-btn" class="btn primary hidden" onclick="performUpdate()">Install update</button></div>
                 </article>
             </section>
         </main>
-        <footer class="section-card"><a href="https://github.com/rolohaun/Book32/releases/tag/v1.4.9" target="_blank" rel="noopener noreferrer">InkDeck 1.4.9 — source code &amp; licenses (AGPLv3+)</a></footer>
+        <footer class="section-card"><a href="https://github.com/rolohaun/Book32/releases/tag/v1.5.0" target="_blank" rel="noopener noreferrer">InkDeck 1.5.0 — source code &amp; licenses (AGPLv3+)</a></footer>
     </div>
     <script src="pages.js"></script>
     <script src="script.js"></script>

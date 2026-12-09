@@ -1,5 +1,6 @@
 #include "TextRenderer.h"
-#include "fonts/OpenSansGFXFonts.h"
+#include "ReaderFonts.h"
+#include "ReaderFontSize.h"
 
 // Unicode code points for Windows-1252 bytes 0x80-0x9F (0 = undefined).
 static const uint16_t CP1252_HIGH[32] = {
@@ -39,13 +40,10 @@ static String toFontText(const char* text, int start, int end) {
     return encoded;
 }
 
-TextRenderer::TextRenderer(int width, int height, int fontSize, bool useOpenSans) {
+TextRenderer::TextRenderer(int width, int height, int fontPx, bool useOpenSans) {
     _width = width;
     _height = height;
-    // Normalize to a supported body size (9/12/18); default to small.
-    if (fontSize >= 18) _fontSize = 18;
-    else if (fontSize >= 12) _fontSize = 12;
-    else _fontSize = 9;
+    _fontSize = ReaderFontSize::clampPx(fontPx);
     _useOpenSans = useOpenSans;
     _fontLoaded = true;
     _cachedPage = -1;
@@ -67,7 +65,7 @@ bool TextRenderer::loadFont(const uint8_t* data, size_t size) {
 }
 
 void TextRenderer::setFontSize(int size) {
-    int normalized = (size >= 18) ? 18 : (size >= 12 ? 12 : 9);
+    int normalized = ReaderFontSize::clampPx(size);
     if (normalized == _fontSize) return;
     _fontSize = normalized;
     // Force width cache + pagination to be recomputed for the new font.
@@ -160,58 +158,21 @@ void TextRenderer::drawImage(Book32Display& display, const RenderedImage& image)
 
 const GFXfont* TextRenderer::getGFXFont(TextStyle style, int& lineHeight) {
     // Body font follows the user-selected size. Headers step up from the body
-    // size (and are always >= body) so the hierarchy holds at every size.
-    const GFXfont* normal;
-    const GFXfont* bold;
-    const GFXfont* h4; const GFXfont* h3; const GFXfont* h2; const GFXfont* h1;
-
-    if (_useOpenSans) {
-        switch (_fontSize) {
-            case 18:
-                normal = &OpenSansRegular18pt8b; bold = &OpenSansBold18pt8b;
-                h4 = &OpenSansBold18pt8b;        h3 = &OpenSansBold18pt8b;
-                h2 = &OpenSansBold24pt8b;        h1 = &OpenSansBold24pt8b;
-                break;
-            case 12:
-                normal = &OpenSansRegular12pt8b; bold = &OpenSansBold12pt8b;
-                h4 = &OpenSansBold12pt8b;        h3 = &OpenSansBold18pt8b;
-                h2 = &OpenSansBold18pt8b;        h1 = &OpenSansBold24pt8b;
-                break;
-            case 9:
-            default:
-                normal = &OpenSansRegular9pt8b;  bold = &OpenSansBold9pt8b;
-                h4 = &OpenSansBold9pt8b;         h3 = &OpenSansBold12pt8b;
-                h2 = &OpenSansBold18pt8b;        h1 = &OpenSansBold24pt8b;
-                break;
-        }
-    } else switch (_fontSize) {
-        case 18:  // Large
-            normal = &FreeSans18pt7b;       bold = &FreeSansBold18pt7b;
-            h4 = &FreeSansBold18pt7b;        h3 = &FreeSansBold18pt7b;
-            h2 = &FreeSansBold24pt7b;        h1 = &FreeSansBold24pt7b;
-            break;
-        case 12:  // Medium
-            normal = &FreeSans12pt7b;       bold = &FreeSansBold12pt7b;
-            h4 = &FreeSansBold12pt7b;        h3 = &FreeSansBold18pt7b;
-            h2 = &FreeSansBold18pt7b;        h1 = &FreeSansBold24pt7b;
-            break;
-        case 9:   // Small (default)
-        default:
-            normal = &FreeSans9pt7b;        bold = &FreeSansBold9pt7b;
-            h4 = &FreeSansBold9pt7b;         h3 = &FreeSansBold12pt7b;
-            h2 = &FreeSansBold18pt7b;        h1 = &FreeSansBold24pt7b;
-            break;
-    }
-
-    const GFXfont* font;
+    // size (and are always >= body) so the hierarchy holds at every size; the
+    // floors keep chapter titles prominent over small body text.
+    const int body = _fontSize;
+    const int top = max(body, ReaderFontSize::MAX_PX);
+    int px = body;
+    bool bold = true;
     switch (style) {
-        case STYLE_HEADER1: font = h1;   break;
-        case STYLE_HEADER2: font = h2;   break;
-        case STYLE_HEADER3: font = h3;   break;
-        case STYLE_HEADER4: font = h4;   break;
-        case STYLE_BOLD:    font = bold; break;
-        default:            font = normal; break;
+        case STYLE_HEADER1: px = min(top, max(47, (body * 135 + 50) / 100)); break;
+        case STYLE_HEADER2: px = min(top, max(35, (body * 120 + 50) / 100)); break;
+        case STYLE_HEADER3: px = min(top, max(24, (body * 110 + 50) / 100)); break;
+        case STYLE_HEADER4: break;
+        case STYLE_BOLD:    break;
+        default:            bold = false; break;
     }
+    const GFXfont* font = ReaderFonts::get(_useOpenSans, bold, px);
 
     // Line height = the font's own advance plus a little leading. Deriving it
     // from the font keeps vertical spacing, word-wrap and page breaks correct
@@ -259,7 +220,7 @@ RenderResult TextRenderer::renderRichPageDynamic(Book32Display& display, const s
             const GFXfont* font = getGFXFont(node.textNode.style, nodeLineHeight);
             display.setFont(font);
             
-            if (font != _lastGFXFont) {
+            if (font != _lastGFXFont || _lastFontGeneration != ReaderFonts::generation()) {
                 for (int c = 0; c < 256; c++) {
                     if (c >= 32 && c >= font->first && c <= font->last) {
                         _gfxCharWidths[c] = font->glyph[c - font->first].xAdvance;
@@ -268,6 +229,7 @@ RenderResult TextRenderer::renderRichPageDynamic(Book32Display& display, const s
                     }
                 }
                 _lastGFXFont = font;
+                _lastFontGeneration = ReaderFonts::generation();
             }
 
             if (node.textNode.isBlockStart && currentOffset == 0) {

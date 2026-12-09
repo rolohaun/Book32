@@ -34,6 +34,7 @@ public:
     // App Interface
     void start() override;
     void stop() override;
+    void stopForSleep() override;
     void update() override; // Main loop: Input handling
     void draw() override;   // Display handling
     
@@ -50,9 +51,9 @@ public:
     void handleTouch(uint16_t x, uint16_t y);
     void forceRedraw() override;
 
-    // Apply a new reading font size (9/12/18pt) live. Safe to call from the
-    // main loop; re-paginates the current page from the saved position.
-    void applyFontSize(int pt) override;
+    // Apply a new reading font size (pixels, ReaderFontSize) live. Safe to call
+    // from the main loop; re-paginates the current page from the saved position.
+    void applyFontSize(int px) override;
     void applyFontFamily(bool useOpenSans) override;
 
 private:
@@ -126,13 +127,29 @@ private:
     // Settings
     int _refreshEveryNPages;
     int _pageTurnsSinceRefresh;
-    int _fontSizePt;          // Reading body font size in points (9/12/18)
+    int _fontPx;              // Reading body font size in pixels (ReaderFontSize)
+    uint8_t _pageTurnStyle = 0;   // ReaderFontSize::PageTurn
+    int8_t _turnDirection = 0;    // +1 next, -1 previous: the turn being drawn
     bool _useOpenSans;        // False uses the original FreeSans reader font
     bool _showChapter;
     bool _showPageNumber;
     bool _showReadingPercentage;
     bool _readingFirstDraw;   // Forces a full refresh on the next reading draw
     void loadSettings();
+    void saveSettings();
+    // White passes before a partially refreshed page (wipe and clear styles).
+    void whitePass(Book32Display& display);
+
+    // The in-book menu: a tap on the middle of a page. Text size and font,
+    // page-turn style and the full-refresh interval, saved when it closes.
+    bool _menuOpen = false;
+    bool _menuLayoutChanged = false;  // size or family: repaginate on close
+    bool _menuSettingsChanged = false;
+    void openMenu();
+    void closeMenu();
+    void drawMenu();
+    void menuTouch(uint16_t x, uint16_t y);
+    void menuFontSize(int px);
     
     // Reading
     EpubLoader* _epubLoader;
@@ -165,6 +182,7 @@ private:
     unsigned long _lastPageTurnAt = 0;
     unsigned long _pageTurnStartedAt = 0;  // For the per-turn timing log
     void markProgressInactive();
+    bool _stoppingForSleep = false;
     void closeBook(bool markInactive = true);
     void loadChapter(int chapterIndex);
     void nextPage();

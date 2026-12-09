@@ -182,6 +182,36 @@ void InputMgr::pollSerialCommands() {
             AppMgr::getInstance().switchTo(line + 4);
             return;
         }
+#if defined(BOARD_SEEED_STICKY) || defined(BOARD_LILYGO_T5S3_PRO)
+        else if (!strcmp(line, "screen")) {
+            // Test hook: the drawing canvas as hex rows, for a picture of the
+            // screen without a camera: "row:hex" lines of the raw canvas, 1 = white.
+            _serialLine = "";
+            Book32Display& display = DisplayMgr::getInstance().getDisplay();
+            const uint8_t* buffer = display.getBuffer();
+            const int rotation = display.getRotation();
+            const int rawW = rotation & 1 ? display.height() : display.width();
+            const int rawH = rotation & 1 ? display.width() : display.height();
+            const int stride = (rawW + 7) / 8;
+            Serial.printf("SCREEN %d %d %d\n", rawW, rawH, rotation);
+            static const char HEX_DIGITS[] = "0123456789abcdef";
+            char row[2 * 128 + 1];
+            for (int y = 0; buffer && y < rawH; ++y) {
+                for (int x = 0; x < stride && x < 128; ++x) {
+                    row[2 * x] = HEX_DIGITS[buffer[y * stride + x] >> 4];
+                    row[2 * x + 1] = HEX_DIGITS[buffer[y * stride + x] & 15];
+                }
+                row[2 * min(stride, 128)] = 0;
+                // Numbered, so a reader can tell which rows a busy USB link
+                // dropped and ask again; the pause lets native USB drain.
+                Serial.printf("%d:%s\n", y, row);
+                Serial.flush();
+                delay(2);
+            }
+            Serial.println("END SCREEN");
+            return;
+        }
+#endif
         else if (!strcmp(line, "sleep")) {
             _serialLine = "";
             Serial.println("Serial: sleep");

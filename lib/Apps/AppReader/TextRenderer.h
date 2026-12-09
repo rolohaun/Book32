@@ -5,13 +5,6 @@
 #include <vector>
 #include <memory>
 #include <Adafruit_GFX.h>
-#include <Fonts/FreeSans9pt7b.h>
-#include <Fonts/FreeSans12pt7b.h>
-#include <Fonts/FreeSans18pt7b.h>
-#include <Fonts/FreeSansBold9pt7b.h>
-#include <Fonts/FreeSansBold12pt7b.h>
-#include <Fonts/FreeSansBold18pt7b.h>
-#include <Fonts/FreeSansBold24pt7b.h>
 #include "DisplayMgr.h"
 #include "EpubLoader.h"
 #include "ReaderPosition.h"
@@ -44,10 +37,12 @@ struct DecodedImageCacheEntry {
 
 class TextRenderer {
 public:
-    TextRenderer(int width, int height, int fontSize = 9, bool useOpenSans = false);
+    // `fontPx` is the body text's em size in pixels (ReaderFontSize).
+    TextRenderer(int width, int height, int fontPx = 18, bool useOpenSans = false);
     
     bool loadFont(const uint8_t* data, size_t size);
-    // Body text size in points. Supported: 9 (small), 12 (medium), 18 (large).
+    // Body text size in pixels (18-80). Open Sans is drawn at exactly this
+    // size; FreeSans uses the nearest of its three built-in sizes.
     // Invalidates caches so word-wrap and pagination recompute at the new size.
     void setFontSize(int size);
     int getFontSize() const { return _fontSize; }
@@ -90,8 +85,13 @@ private:
     // Fast character width cache
     uint8_t _gfxCharWidths[256];  // Indexed by Windows-1252 byte
     const GFXfont* _lastGFXFont = nullptr;
+    uint32_t _lastFontGeneration = 0;
 
     const GFXfont* getGFXFont(TextStyle style, int& lineHeight);
+public:
+    // The body font, for previews of the current size and family.
+    const GFXfont* bodyFont() { int unused; return getGFXFont(STYLE_NORMAL, unused); }
+private:
     void drawImage(Book32Display& display, const RenderedImage& image);
     void imageDimensions(const ImageNode& image, int maxWidth, int maxHeight, int& width, int& height) const;
 

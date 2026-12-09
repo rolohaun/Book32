@@ -85,7 +85,10 @@ void StickyDisplay::init(uint32_t, bool, uint16_t, bool) {
     SPI.begin(EPD_SCK, EPD_MISO, EPD_MOSI, EPD_CS);
     _panel.initIO(EPD_DC, EPD_RST, EPD_BUSY, EPD_CS, EPD_MOSI, EPD_SCK, 8000000);
     _panel.setBuffer(getBuffer());
-    clearScreen();
+    // A white canvas, without a refresh: the boot screen's first frame is a
+    // full refresh, which clears the panel anyway (and saves ~2 s at boot).
+    memset(getBuffer(), 0xFF, ((800 + 7) / 8) * 480);
+    _partialWindow = false;
 }
 
 void StickyDisplay::setFullWindow() {

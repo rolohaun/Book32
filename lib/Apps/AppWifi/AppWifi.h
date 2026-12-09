@@ -53,7 +53,7 @@ private:
     String _status;
     int _sleepTimeoutMinutes = SLEEP_TIMEOUT_DEFAULT_MINUTES;
     SleepScreen _sleepScreen = SleepScreen::COVER_AND_MESSAGE;
-    int _fontSizePt = 18;
+    int _fontSizePt = 18;  // Reading text size in pixels (ReaderFontSize)
     int _rotation = 3;
     bool _showChapter = true;
     bool _showPageNumber = true;

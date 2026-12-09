@@ -1,3 +1,4 @@
+#include "ReaderFontSize.h"
 #include "WebMgr.h"
 #include <ESPAsyncWebServer.h>
 #include <atomic>
@@ -324,11 +325,11 @@ void WebMgr::update() {
 
     // Apply a pending reading font-size change from the main loop.
     if (_pendingReaderFontSize != 0) {
-        int pt = _pendingReaderFontSize;
+        int px = _pendingReaderFontSize;
         _pendingReaderFontSize = 0;
         for (auto* app : AppMgr::getInstance().getApps()) {
             if (strcmp(app->getName(), "eReader") == 0) {
-                app->applyFontSize(pt);
+                app->applyFontSize(px);
                 break;
             }
         }
@@ -550,7 +551,7 @@ void WebMgr::setupEndpoints() {
     // API: Status
     server->on("/api/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
         AsyncResponseStream *response = request->beginResponseStream("application/json");
-        DynamicJsonDocument doc(768);
+        DynamicJsonDocument doc(1024);
 
         unsigned long totalSeconds = millis() / 1000;
         unsigned long hours = totalSeconds / 3600;
@@ -566,6 +567,7 @@ void WebMgr::setupEndpoints() {
         doc["voltage"] = BatteryMgr::getInstance().getVoltage();
         doc["charging"] = BatteryMgr::getInstance().isCharging();
         doc["version"] = SYSTEM_VERSION;
+        doc["device"] = DEVICE_NAME;
         {
             AppSelection& apps = AppSelection::getInstance();
             JsonObject enabled = doc.createNestedObject("apps");
@@ -868,7 +870,11 @@ void WebMgr::setupEndpoints() {
     // API: Reader Settings - GET
     server->on("/api/settings/reader", HTTP_GET, [](AsyncWebServerRequest *request) {
         AsyncResponseStream *response = request->beginResponseStream("application/json");
-        DynamicJsonDocument doc(512);
+        DynamicJsonDocument doc(768);
+        doc["fontPx"] = ReaderFontSize::defaultPx();
+        doc["fontPxMin"] = ReaderFontSize::MIN_PX;
+        doc["fontPxMax"] = ReaderFontSize::MAX_PX;
+        doc["pageTurn"] = "standard";
 
         // Try to load existing settings
         File file;
@@ -879,8 +885,11 @@ void WebMgr::setupEndpoints() {
         }
 
         if (file) {
-            DynamicJsonDocument savedDoc(512);
+            DynamicJsonDocument savedDoc(768);
             if (!deserializeJson(savedDoc, file)) {
+                doc["fontPx"] = ReaderFontSize::fromConfig(savedDoc);
+                doc["pageTurn"] = ReaderFontSize::pageTurnKey(
+                    ReaderFontSize::pageTurnFromKey(savedDoc["pageTurn"] | "standard"));
                 doc["refreshFrequency"] = savedDoc["refreshFrequency"] | READER_FULL_REFRESH_INTERVAL_DEFAULT;
                 doc["fontSize"] = savedDoc["fontSize"] | READER_FONT_SIZE_DEFAULT;
                 doc["fontFamily"] = savedDoc["fontFamily"] | READER_FONT_FAMILY_DEFAULT;
@@ -916,9 +925,10 @@ void WebMgr::setupEndpoints() {
     AsyncCallbackJsonWebHandler* readerSettingsHandler = new AsyncCallbackJsonWebHandler("/api/settings/reader",
         [](AsyncWebServerRequest *request, JsonVariant &json) {
             // Merge into the existing config so one setting doesn't wipe the other.
-            DynamicJsonDocument doc(512);
+            DynamicJsonDocument doc(768);
             doc["refreshFrequency"] = READER_FULL_REFRESH_INTERVAL_DEFAULT;
-            doc["fontSize"] = READER_FONT_SIZE_DEFAULT;
+            doc["fontPx"] = ReaderFontSize::defaultPx();
+            doc["pageTurn"] = "standard";
             doc["fontFamily"] = READER_FONT_FAMILY_DEFAULT;
             doc["showChapter"] = true;
             doc["showPageNumber"] = true;
@@ -926,10 +936,12 @@ void WebMgr::setupEndpoints() {
             if (EbookFS.exists("/reader_config.json")) {
                 File existing = EbookFS.open("/reader_config.json", "r");
                 if (existing) {
-                    DynamicJsonDocument savedDoc(512);
+                    DynamicJsonDocument savedDoc(768);
                     if (!deserializeJson(savedDoc, existing)) {
+                        doc["fontPx"] = ReaderFontSize::fromConfig(savedDoc);
+                        doc["pageTurn"] = ReaderFontSize::pageTurnKey(
+                            ReaderFontSize::pageTurnFromKey(savedDoc["pageTurn"] | "standard"));
                         doc["refreshFrequency"] = savedDoc["refreshFrequency"] | READER_FULL_REFRESH_INTERVAL_DEFAULT;
-                        doc["fontSize"] = savedDoc["fontSize"] | READER_FONT_SIZE_DEFAULT;
                         doc["fontFamily"] = savedDoc["fontFamily"] | READER_FONT_FAMILY_DEFAULT;
                         doc["showChapter"] = savedDoc["showChapter"] | true;
                         doc["showPageNumber"] = savedDoc["showPageNumber"] | true;
@@ -945,12 +957,15 @@ void WebMgr::setupEndpoints() {
             if (json.containsKey("refreshFrequency")) {
                 doc["refreshFrequency"] = json["refreshFrequency"].as<int>();
             }
-            if (json.containsKey("fontSize")) {
-                int pt = json["fontSize"].as<int>();
-                pt = (pt >= 18) ? 18 : (pt >= 12 ? 12 : 9);  // Clamp to supported sizes
-                doc["fontSize"] = pt;
+            // "fontPx" is the size in pixels; "fontSize" is the older choice of
+            // three point sizes, still accepted.
+            if (json.containsKey("fontPx") || json.containsKey("fontSize")) {
+                const int px = json.containsKey("fontPx")
+                                   ? ReaderFontSize::clampPx(json["fontPx"].as<int>())
+                                   : ReaderFontSize::fromLegacyPt(json["fontSize"].as<int>());
+                doc["fontPx"] = px;
                 // Apply live from the main loop if a book is open.
-                WebMgr::getInstance()._pendingReaderFontSize = pt;
+                WebMgr::getInstance()._pendingReaderFontSize = px;
             }
             if (json.containsKey("fontFamily")) {
                 const char* requestedFamily = json["fontFamily"] | READER_FONT_FAMILY_DEFAULT;
@@ -982,8 +997,8 @@ void WebMgr::setupEndpoints() {
             if (file) {
                 serializeJson(doc, file);
                 file.close();
-                Serial.printf("Saved reader settings: refreshFrequency=%d, fontSize=%d, fontFamily=%s\n",
-                             doc["refreshFrequency"].as<int>(), doc["fontSize"].as<int>(),
+                Serial.printf("Saved reader settings: refreshFrequency=%d, fontPx=%d, fontFamily=%s\n",
+                             doc["refreshFrequency"].as<int>(), doc["fontPx"].as<int>(),
                              doc["fontFamily"].as<const char*>());
                 request->send(200, "application/json", "{\"status\":\"ok\"}");
             } else {

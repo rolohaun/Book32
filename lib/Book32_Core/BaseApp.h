@@ -17,14 +17,19 @@ public:
     // Called when app is being switched away from
     virtual void stop() {}
 
+    // Called instead of stop() when the device goes to sleep. Waking is a
+    // restart, so an app can keep what it needs to come back to (the reader
+    // keeps the open book marked to reopen).
+    virtual void stopForSleep() { stop(); }
+
     // Called when the display changed underneath the app (e.g. rotation flip)
     // and the current screen must be fully repainted without losing state.
     virtual void forceRedraw() {}
 
-    // Apply a new reading font size (points). Only the reader acts on this;
+    // Apply a new reading font size (pixels). Only the reader acts on this;
     // other apps ignore it. Lets the web layer drive it through the App*
     // interface without depending on reader internals.
-    virtual void applyFontSize(int pt) {}
+    virtual void applyFontSize(int px) {}
 
     // Apply the reader font family. Only the reader acts on this hook.
     virtual void applyFontFamily(bool useOpenSans) {}

@@ -179,3 +179,19 @@ phases and the forced-temperature fast full update from its `GxEPD2_750_GDEY075T
 driver. `GxEPD2` is distributed under the GNU General Public License, version 3.
 Its complete license text and corresponding source are available in the linked
 upstream repository.
+
+## FreeType
+
+Reader text at sizes other than the built-in ones is drawn on the device by
+FreeType 2.4.12, taken from the copy bundled in takkaO's `OpenFontRender`
+library: https://github.com/takkaO/OpenFontRender
+
+Portions of this software are copyright (c) 2013 The FreeType Project
+(www.freetype.org). All rights reserved. FreeType is used under the FreeType
+Project License.
+
+## Open Sans
+
+The reader's Open Sans fonts (`Open_Sans/`) are copyright the Open Sans Project
+Authors (https://github.com/googlefonts/opensans) and are licensed under the
+SIL Open Font License, version 1.1.

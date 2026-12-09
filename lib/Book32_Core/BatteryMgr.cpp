@@ -535,7 +535,7 @@ void BatteryMgr::enterIdleSleep() {
     // flushed. Then stop input polling and all network services before rails
     // are removed.
     App* currentApp = AppMgr::getInstance().getCurrentApp();
-    if (currentApp) currentApp->stop();
+    if (currentApp) currentApp->stopForSleep();
     InputMgr::getInstance().prepareForSleep();
     GamepadMgr::getInstance().shutdown();
     WebMgr::getInstance().stop();

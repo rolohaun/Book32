@@ -1,4 +1,5 @@
 #include "AppWifi.h"
+#include "ReaderFontSize.h"
 
 #if BOOK32_HAS_TOUCH
 
@@ -156,7 +157,7 @@ void AppWifi::loadDeviceSettings() {
     _sleepTimeoutMinutes = SLEEP_TIMEOUT_DEFAULT_MINUTES;
     _sleepMessage = SLEEP_MESSAGE_DEFAULT;
     _sleepScreen = SleepScreen::COVER_AND_MESSAGE;
-    _fontSizePt = 18;
+    _fontSizePt = ReaderFontSize::defaultPx();
     _rotation = DisplayMgr::getInstance().getRotation();
     _showChapter = true;
     _showPageNumber = true;
@@ -186,10 +187,9 @@ void AppWifi::loadDeviceSettings() {
     if (EbookFS.exists("/reader_config.json")) readerFile = EbookFS.open("/reader_config.json", "r");
     else if (SystemFS.exists("/reader_config.json")) readerFile = SystemFS.open("/reader_config.json", "r");
     if (readerFile) {
-        DynamicJsonDocument doc(512);
+        DynamicJsonDocument doc(768);
         if (!deserializeJson(doc, readerFile)) {
-            int size = doc["fontSize"] | 18;
-            _fontSizePt = size >= 18 ? 18 : (size >= 12 ? 12 : 9);
+            _fontSizePt = ReaderFontSize::fromConfig(doc);
             _showChapter = doc["showChapter"] | true;
             _showPageNumber = doc["showPageNumber"] | true;
             _showReadingPercentage = doc["showReadingPercentage"] | true;
@@ -262,7 +262,7 @@ void AppWifi::saveReaderSettings() {
     doc["grayPages"] = _grayPages;
     doc["grayZoom"] = _grayZoom;
 #endif
-    doc["fontSize"] = _fontSizePt;
+    doc["fontPx"] = _fontSizePt;
     doc["showChapter"] = _showChapter;
     doc["showPageNumber"] = _showPageNumber;
     doc["showReadingPercentage"] = _showReadingPercentage;
@@ -550,7 +550,13 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
         SoundMgr::getInstance().beep();
 
         if (row == 0) {
-            _fontSizePt = _fontSizePt == 9 ? 12 : (_fontSizePt == 12 ? 18 : 9);
+            // Steps through a few sizes; the menu inside a book sets any size.
+            static const int presets[] = {18, 24, 28, 32, 35, 40, 48, 56, 64, 72, 80};
+            int next = presets[0];
+            for (int preset : presets) {
+                if (preset > _fontSizePt) { next = preset; break; }
+            }
+            _fontSizePt = next;
         } else if (row == 1) {
             _showChapter = !_showChapter;
         } else if (row == 2) {
@@ -752,7 +758,7 @@ void AppWifi::drawSettingsHome() {
     String timeoutValue = _sleepTimeoutMinutes == 0
                               ? "Off"
                               : String(_sleepTimeoutMinutes) + (_sleepTimeoutMinutes == 1 ? " minute" : " minutes");
-    String fontValue = _fontSizePt == 18 ? "Large" : (_fontSizePt == 12 ? "Medium" : "Small");
+    String fontValue = String(_fontSizePt) + " px";
     int footerItems = (_showChapter ? 1 : 0) + (_showPageNumber ? 1 : 0) +
                       (_showReadingPercentage ? 1 : 0);
     String readerDisplayValue = fontValue + " text, " + String(footerItems) + "/3 footer items";
@@ -831,7 +837,7 @@ void AppWifi::drawReaderDisplay() {
     else display.setPartialWindow(0, 0, display.width(), display.height());
     _fullRefresh = false;
 
-    String fontValue = _fontSizePt == 18 ? "Large" : (_fontSizePt == 12 ? "Medium" : "Small");
+    String fontValue = String(_fontSizePt) + " px";
     display.firstPage();
     do {
         display.fillScreen(GxEPD_WHITE);

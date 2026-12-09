@@ -190,6 +190,11 @@ async function fetchStatus() {
         const res = await fetch('/api/status');
         const data = await res.json();
         romUploadsSupported = data.romUpload === true;
+        // The top bar names the device this page belongs to.
+        if (data.device) {
+            document.getElementById('device-name').textContent = data.device;
+            document.title = 'InkDeck - ' + data.device;
+        }
         if (data.pageBooks === true && !pageBooksSupported) {
             pageBooksSupported = true;
             pageTarget = { width: data.pageWidth || 960, height: data.pageHeight || 1600 };
@@ -802,6 +807,15 @@ function getRadioValue(name, fallback) {
     return selected ? selected.value : fallback;
 }
 
+// The reading-size slider and its number box show the same value.
+document.addEventListener('DOMContentLoaded', () => {
+    const sizeInput = document.getElementById('font-px');
+    const sizeRange = document.getElementById('font-px-range');
+    if (!sizeInput || !sizeRange) return;
+    sizeRange.addEventListener('input', () => { sizeInput.value = sizeRange.value; });
+    sizeInput.addEventListener('input', () => { sizeRange.value = sizeInput.value; });
+});
+
 function getReaderSettings() {
     fetch('/api/settings/reader')
         .then(response => response.json())
@@ -809,8 +823,12 @@ function getReaderSettings() {
             if (data.refreshFrequency) {
                 document.getElementById('refresh-rate').value = data.refreshFrequency;
             }
-            if (data.fontSize) {
-                setRadioValue('font-size', String(data.fontSize));
+            const sizeInput = document.getElementById('font-px');
+            const sizeRange = document.getElementById('font-px-range');
+            for (const input of [sizeInput, sizeRange]) {
+                if (data.fontPxMin) input.min = data.fontPxMin;
+                if (data.fontPxMax) input.max = data.fontPxMax;
+                if (data.fontPx) input.value = data.fontPx;
             }
             setRadioValue('font-family', data.fontFamily || 'openSans');
             document.getElementById('show-chapter').checked = data.showChapter !== false;
@@ -825,7 +843,10 @@ function getReaderSettings() {
 
 function saveReaderSettings() {
     const refreshRate = parseInt(document.getElementById('refresh-rate').value);
-    const fontSize = parseInt(getRadioValue('font-size', '12'));
+    const sizeInput = document.getElementById('font-px');
+    const fontPx = Math.min(parseInt(sizeInput.max), Math.max(parseInt(sizeInput.min), parseInt(sizeInput.value) || 24));
+    sizeInput.value = fontPx;
+    document.getElementById('font-px-range').value = fontPx;
     const fontFamily = getRadioValue('font-family', 'openSans');
     const showChapter = document.getElementById('show-chapter').checked;
     const showPageNumber = document.getElementById('show-page-number').checked;
@@ -839,7 +860,7 @@ function saveReaderSettings() {
         },
         body: JSON.stringify({
             refreshFrequency: refreshRate,
-            fontSize: fontSize,
+            fontPx: fontPx,
             fontFamily: fontFamily,
             showChapter: showChapter,
             showPageNumber: showPageNumber,

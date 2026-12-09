@@ -231,6 +231,9 @@ void DisplayMgr::finishBootScreen() {
 }
 
 void DisplayMgr::renderBootScreen(uint8_t progress, const char* status) {
+#if BOOK32_BOOT_SCREEN_ONCE
+    if (_bootScreenActive) return;
+#endif
     int16_t screenW = display.width();
     int16_t screenH = display.height();
 
@@ -276,7 +279,13 @@ void DisplayMgr::renderBootScreen(uint8_t progress, const char* status) {
             drawCenteredText(display, versionText, &FreeSans9pt7b, screenH - 96, GxEPD_BLACK);
         }
 
+#if BOOK32_BOOT_SCREEN_ONCE
+        (void)progress;
+        (void)status;
+        drawCenteredText(display, "Starting...", &FreeSans12pt7b, 500, GxEPD_BLACK);
+#else
         drawBootProgress(display, progress, status);
+#endif
     } while (display.nextPage());
 }
 

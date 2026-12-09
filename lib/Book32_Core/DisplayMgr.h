@@ -24,6 +24,16 @@ typedef StickyDisplay Book32Display;
 #define BOOK32_ASYNC_BOOT_SCREEN 0
 #endif
 
+// The Sticky's panel takes ~0.8 s per partial and ~2 s per full refresh, and
+// startup waits for each (its SD card shares the panel's SPI bus, so the
+// boot screen cannot draw on a worker as the Book32's does). It shows the
+// boot screen once, without the progress bar, instead of five times.
+#if defined(BOARD_SEEED_STICKY)
+#define BOOK32_BOOT_SCREEN_ONCE 1
+#else
+#define BOOK32_BOOT_SCREEN_ONCE 0
+#endif
+
 class DisplayMgr {
 public:
     static DisplayMgr& getInstance();

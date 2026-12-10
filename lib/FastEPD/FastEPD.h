@@ -17,6 +17,19 @@
 #ifndef __FASTEPD_H__
 #define __FASTEPD_H__
 
+// InkDeck: boards with FASTEPD::videoScan (Inkade's fast game video).
+// FASTEPD_VIDEO_MAX_STRIDE is the largest DMA row (native_width / 4 + line
+// padding) the static video row buffers hold on that board.
+#if defined(BOARD_LILYGO_T5S3_PRO)
+#define FASTEPD_INKDECK_VIDEO 1
+#define FASTEPD_VIDEO_MAX_STRIDE 256 // 960 / 4 + 16 (H752-01, BB_PANEL_EPDIY_V7)
+#elif defined(BOARD_METALIO_EINK4_PLUS)
+#define FASTEPD_INKDECK_VIDEO 1
+#define FASTEPD_VIDEO_MAX_STRIDE 320 // 1216 / 4 + 16 (BB_PANEL_METALIO_PLUS)
+#else
+#define FASTEPD_INKDECK_VIDEO 0
+#endif
+
 #ifdef ARDUINO
 #include <Arduino.h>
 #else
@@ -355,6 +368,9 @@ class FASTEPD
     int setPanelSize(int iPanel);
     int setCustomMatrix(const uint8_t *pMatrix, size_t matrix_size);
     int setPanelSize(int width, int height, int flags = BB_PANEL_FLAG_NONE, int iVCOM = -1600);
+    // VCOM in millivolts (negative); used from the next power-up.
+    void setVCOM(int iVCOM) { _state.iVCOM = iVCOM; }
+    int getVCOM() const { return _state.iVCOM; }
     int getStringBox(const char *text, BB_RECT *pRect);
 #ifdef ARDUINO
     void getStringBox(const String &str, BB_RECT *pRect);
@@ -376,7 +392,7 @@ class FASTEPD
     int fullUpdate(void);
     int fullUpdate(int iClearMode, bool bKeepOn = false, BB_RECT *pRect = NULL);
     int partialUpdate(bool bKeepOn, int iStartRow = 0, int iEndRow = 4095);
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if FASTEPD_INKDECK_VIDEO
     // One physical scan, with four/six-pulse history per pixel, within a native
     // byte-aligned rectangle, with identical triples of native rows (3x scale).
     // Caller owns 1bpp source and rect.w * (rect.h / rowRepeat) / 2 state bytes.
@@ -447,8 +463,16 @@ class FASTEPD
 
   protected:
     FASTEPDSTATE _state;
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if FASTEPD_INKDECK_VIDEO
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // First bring-up: video4's serial transport, which steps rows from the
+    // task exactly as bbepWriteRow does. The queued ISR transport relies on
+    // IDF's i80 ISR calling back before it starts the next queued row; that
+    // is verified on the LILYGO's IDF only (setVideoQueued(true) to try it).
+    bool _videoQueued = false;
+#else
     bool _videoQueued = true;
+#endif
     bool _videoScanTail = false;
     uint8_t _videoPulses = 4;
     bool _videoSettledBoost = false;

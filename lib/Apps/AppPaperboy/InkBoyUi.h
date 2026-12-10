@@ -22,6 +22,24 @@ constexpr int TITLE_X = 110, TITLE_Y = 384;
 constexpr int GRILLE_X = 330, GRILLE_Y = 630, GRILLE_STEP_X = 22, GRILLE_STEP_Y = 9;
 constexpr int GRILLE_DX = 32, GRILLE_DY = 58;
 constexpr int HINT_X = 240, HINT_Y = 772;
+constexpr int SMALL_SPAN_X = 50, SMALL_SPAN_Y = 34, SMALL_LABEL_DX = 12, SMALL_LABEL_DY = 33;
+constexpr int NES_BEZEL_X = 0, NES_BEZEL_Y = 44, NES_BEZEL_W = 524, NES_BEZEL_H = 500, NES_TITLE_Y = 550;
+constexpr int NES_CONTROL_OFFSET = 12;
+#elif defined(BOARD_METALIO_EINK4_PLUS)
+// 668x1200 portrait: the game window (GameViewport / NesViewport) centered at
+// the top, larger controls spread over the lower half.
+constexpr int DPAD_X = 150, DPAD_Y = 790, DPAD_HALF = 112, DPAD_ARM = 37;
+constexpr int A_X = 565, A_Y = 740, B_X = 430, B_Y = 805, AB_RADIUS = 55;
+constexpr int SELECT_X = 222, START_X = 362, SMALL_Y = 990;
+constexpr int SMALL_LENGTH = 104, SMALL_HEIGHT = 33;
+constexpr int SMALL_SPAN_X = 66, SMALL_SPAN_Y = 44, SMALL_LABEL_DX = 16, SMALL_LABEL_DY = 46;
+constexpr int BEZEL_X = 74, BEZEL_Y = 68, BEZEL_W = 520, BEZEL_H = 474;
+constexpr int TITLE_X = 170, TITLE_Y = 562;
+constexpr int GRILLE_X = 450, GRILLE_Y = 1030, GRILLE_STEP_X = 30, GRILLE_STEP_Y = 13;
+constexpr int GRILLE_DX = 46, GRILLE_DY = 84;
+constexpr int HINT_X = 334, HINT_Y = 1166;
+constexpr int NES_BEZEL_X = 58, NES_BEZEL_Y = 56, NES_BEZEL_W = 552, NES_BEZEL_H = 512, NES_TITLE_Y = 582;
+constexpr int NES_CONTROL_OFFSET = 0;
 #else
 constexpr int DPAD_X = 120, DPAD_Y = 674, DPAD_HALF = 88, DPAD_ARM = 29;
 constexpr int A_X = 443, A_Y = 630, B_X = 338, B_Y = 681, AB_RADIUS = 43;
@@ -32,9 +50,12 @@ constexpr int TITLE_X = 103, TITLE_Y = 540;
 constexpr int GRILLE_X = 355, GRILLE_Y = 838, GRILLE_STEP_X = 24, GRILLE_STEP_Y = 10;
 constexpr int GRILLE_DX = 36, GRILLE_DY = 66;
 constexpr int HINT_X = 262, HINT_Y = 926;
+constexpr int SMALL_SPAN_X = 50, SMALL_SPAN_Y = 34, SMALL_LABEL_DX = 12, SMALL_LABEL_DY = 33;
+constexpr int NES_BEZEL_X = 0, NES_BEZEL_Y = 44, NES_BEZEL_W = 524, NES_BEZEL_H = 500, NES_TITLE_Y = 550;
+constexpr int NES_CONTROL_OFFSET = 12;
 #endif
 constexpr uint16_t BLACK = 0, WHITE = 1;
-constexpr int controlOffset(InkSystem system) { return system==INK_SYSTEM_NES ? 12 : 0; }
+constexpr int controlOffset(InkSystem system) { return system==INK_SYSTEM_NES ? NES_CONTROL_OFFSET : 0; }
 
 inline bool circleHit(int x, int y, int cx, int cy, int r) {
     return (x-cx)*(x-cx) + (y-cy)*(y-cy) <= r*r;
@@ -50,6 +71,12 @@ inline bool capsuleHit(int x, int y, int cx, int cy, int length, int height, int
 inline uint16_t buttonsAt(int x, int y,InkSystem system=INK_SYSTEM_GB) {
     uint16_t buttons=0;
     const int offset=controlOffset(system), padY=DPAD_Y+offset;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // No touch controls: its touch chip reports one finger, so games are
+    // played with a Bluetooth gamepad (and the volume keys as A / B).
+    (void)x; (void)y; (void)padY;
+    return buttons;
+#endif
     // The full D-pad square intentionally supports diagonal combinations.
     if (x>=DPAD_X-DPAD_HALF && x<=DPAD_X+DPAD_HALF &&
         y>=padY-DPAD_HALF && y<=padY+DPAD_HALF) {
@@ -95,19 +122,20 @@ inline void slantedText(Adafruit_GFX& d,const char* text,int cx,int cy) {
 }
 inline void smallButton(Adafruit_GFX& d,int cx,const char* text,int offset=0) {
     const int cy=SMALL_Y+offset;
-    for(int y=cy-34;y<=cy+34;++y) for(int x=cx-50;x<=cx+50;++x) {
+    for(int y=cy-SMALL_SPAN_Y;y<=cy+SMALL_SPAN_Y;++y) for(int x=cx-SMALL_SPAN_X;x<=cx+SMALL_SPAN_X;++x) {
         if (!capsuleHit(x,y,cx,cy,SMALL_LENGTH,SMALL_HEIGHT)) continue;
         bool inner=capsuleHit(x,y,cx,cy,SMALL_LENGTH-4,SMALL_HEIGHT-4);
         d.drawPixel(x,y,inner ? gray(x,y,8) : BLACK);
     }
-    slantedText(d,text,cx+12,cy+33);
+    slantedText(d,text,cx+SMALL_LABEL_DX,cy+SMALL_LABEL_DY);
 }
 inline void draw(Adafruit_GFX& d,InkSystem system=INK_SYSTEM_GB) {
     using namespace GameViewport;
     const bool nes=system==INK_SYSTEM_NES;
     const int gx=nes ? NesViewport::X : X, gy=nes ? NesViewport::Y : Y;
     const int gw=nes ? NesViewport::W : W, gh=nes ? NesViewport::H : H;
-    const int bx=nes ? 0 : BEZEL_X, by=nes ? 44 : BEZEL_Y, bw=nes ? 524 : BEZEL_W, bh=nes ? 500 : BEZEL_H;
+    const int bx=nes ? NES_BEZEL_X : BEZEL_X, by=nes ? NES_BEZEL_Y : BEZEL_Y;
+    const int bw=nes ? NES_BEZEL_W : BEZEL_W, bh=nes ? NES_BEZEL_H : BEZEL_H;
     const int offset=controlOffset(system), padY=DPAD_Y+offset;
     // Dark gray bezel: no gray-mode switch or additional video drive pulses.
     for(int y=by;y<by+bh;++y) for(int x=bx;x<bx+bw;++x) {
@@ -116,7 +144,25 @@ inline void draw(Adafruit_GFX& d,InkSystem system=INK_SYSTEM_GB) {
         d.drawPixel(x,y,gray(x,y,12));
     }
     d.drawRect(gx-1,gy-1,gw+2,gh+2,BLACK);
-    centeredText(d,"Inkade",TITLE_X,nes ? 550 : TITLE_Y,&FreeSansBoldOblique18pt7b);
+    centeredText(d,"Inkade",TITLE_X,nes ? NES_TITLE_Y : TITLE_Y,&FreeSansBoldOblique18pt7b);
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // No touch controls here: a large pause target and how to play instead.
+    (void)padY;
+    {
+        constexpr int PX = 84, PY = 660, PW = 500, PH = 190;
+        d.drawRoundRect(PX, PY, PW, PH, 18, BLACK);
+        d.drawRoundRect(PX+1, PY+1, PW-2, PH-2, 17, BLACK);
+        d.drawRoundRect(PX+2, PY+2, PW-4, PH-4, 16, BLACK);
+        centeredText(d, "Pause / saves", PX + PW/2, PY + 64, &FreeSansBoldOblique18pt7b);
+        centeredText(d, "Tap here to pause", PX + PW/2, PY + 116, &FreeSansBold12pt7b);
+        centeredText(d, "Play with a Bluetooth gamepad", 334, 930, &FreeSansBold12pt7b);
+        centeredText(d, "Pair it in Settings > Buttons", 334, 975, nullptr, 2);
+        centeredText(d, "Volume keys change the volume", 334, 1015, nullptr, 2);
+        centeredText(d, "Tap the game to clean the screen", HINT_X, HINT_Y - 40, nullptr, 2);
+    }
+    d.setFont(nullptr); d.setTextSize(1); d.setTextWrap(true);
+    return;
+#endif
     d.fillRoundRect(DPAD_X-DPAD_HALF,padY-DPAD_ARM,2*DPAD_HALF+1,2*DPAD_ARM+1,5,BLACK);
     d.fillRoundRect(DPAD_X-DPAD_ARM,padY-DPAD_HALF,2*DPAD_ARM+1,2*DPAD_HALF+1,5,BLACK);
     d.fillCircle(A_X,A_Y+offset,AB_RADIUS,BLACK); d.fillCircle(B_X,B_Y+offset,AB_RADIUS,BLACK);

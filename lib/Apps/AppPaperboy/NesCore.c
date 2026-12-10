@@ -1,4 +1,4 @@
-#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY)
+#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -47,7 +47,12 @@ bool inkNesOpenGame(uint8_t* rom,size_t bytes) {
     video=frameAlloc(NES_SCREEN_PITCH*NES_SCREEN_HEIGHT);
     image=frameAlloc(INK_CONSOLE_IMAGE_BYTES);
     nativeImage=frameAlloc(NATIVE_BYTES);
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // The speaker's own rate: inkNesAudio's samples need no conversion.
+    machine=nes_init(SYS_DETECT,16000,false,NULL);
+#else
     machine=nes_init(SYS_DETECT,8000,false,NULL);
+#endif
     if (!video || !image || !nativeImage || !machine) { inkNesCloseGame(); return false; }
     rom_t* cart=rom_loadmem(rom,bytes);
     if (!cart) { inkNesCloseGame(); return false; }
@@ -114,6 +119,13 @@ bool inkNesFrame(uint16_t buttons,uint8_t* shades) {
     }
 #endif
     return true;
+}
+const int16_t* inkNesAudio(size_t* frames,unsigned* rate) {
+    *frames=0;*rate=0;
+    if(!machine||!machine->apu||!machine->apu->buffer)return NULL;
+    *frames=machine->apu->samples_per_frame;
+    *rate=(unsigned)(machine->apu->samples_per_frame*machine->refresh_rate);
+    return machine->apu->buffer;
 }
 bool inkNesImage(uint8_t* out) { if(!image||!out)return false;makeThumbnail();memcpy(out,image,INK_CONSOLE_IMAGE_BYTES);return true; }
 const uint8_t* inkNesNativeImage(void) { makeNative();return nativeImage; }

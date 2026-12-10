@@ -1,5 +1,6 @@
 #include "AppPaperboy.h"
-#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY)
+#include <esp_heap_caps.h>
+#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 #include "ConsoleCore.h"
 #include "RomFormat.h"
 #include "RomStorage.h"
@@ -30,10 +31,19 @@
 #include "GamepadMgr.h"
 #include "SoundMgr.h"
 #include "InkBoyDrive.h"
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#include "MetalioBoard.h"
+#include "MetalioAudio.h"
+#include "MetalioControls.h"
+#endif
 
 namespace {
 #if INKADE_INKBOY_VIDEO
 #define INKBOY_GB_VIDEO_LOG "Inkade 2x: SSD1677 per-pixel drive, 20MHz, window 320x288"
+#elif !INKADE_VIDEO_SCAN
+#define INKBOY_GB_VIDEO_LOG "Inkade 3x: partial updates of the 480x432 window"
+#elif defined(BOARD_METALIO_EINK4_PLUS)
+#define INKBOY_GB_VIDEO_LOG "Inkade 3x: fixed Contrast, 6 pulses, 684 rows, 20MHz, window 480x432 (Metalio video scan)"
 #else
 #define INKBOY_GB_VIDEO_LOG "Inkade 3x: fixed Contrast, 6 pulses, 540 rows, 20MHz, window 480x432"
 #endif
@@ -52,13 +62,19 @@ struct PauseLayout {
 #if INKADE_INKBOY_VIDEO
 constexpr PauseLayout PAUSE = {20, 440, 110, 64, 200, 82, 64, 210, 340, 120,
                                560, 64, 640, 60, 718, 748, 250, 300, 420, 76, 210, 250, 330};
+#elif defined(BOARD_METALIO_EINK4_PLUS)
+// 668x1200 portrait: full-width (628) buttons, taller rows.
+// Save is the right-hand column (always there), Load beside it.
+constexpr PauseLayout PAUSE = {20, 628, 130, 84, 270, 110, 84, 470, 300, 158,
+                               720, 90, 840, 84, 960, 1000, 300, 350, 480, 96, 300, 348, 450};
 #else
 constexpr PauseLayout PAUSE = {20, 480, 125, 70, 240, 90, 70, 225, 370, 130,
                                650, 75, 750, 70, 850, 900, 280, 330, 460, 80, 225, 275, 350};
 #endif
 
-#if !INKADE_INKBOY_VIDEO
-// LILYGO: the frame-rate switch shares the Resume row.
+#if INKADE_VIDEO_SCAN
+// LILYGO and Metalio: the frame-rate switch shares the Resume row (Metalio:
+// Resume 446 wide, the switch 170, its note below ends well above the slots).
 constexpr int FPS_BUTTON_W = 170;
 constexpr int RESUME_W = PAUSE.width - FPS_BUTTON_W - 12;
 constexpr int FPS_BUTTON_X = PAUSE.left + PAUSE.width - FPS_BUTTON_W;
@@ -129,7 +145,7 @@ void AppPaperboy::start() {
     }
     WebMgr::getInstance().stop();
     WiFi.setAutoReconnect(false);
-    WiFi.disconnect(false); WiFi.mode(WIFI_OFF);
+    GamepadMgr::wifiOff();
     BatteryMgr::getInstance().setReaderActive(false);
     BatteryMgr::getInstance().resetIdleTimer();
     InputMgr::getInstance().setCallback([this](InputAction a) { keyAction(a); });
@@ -207,13 +223,15 @@ void AppPaperboy::serialCommand(const char* line) {
     }
     // Testing: the screen of an Arduboy game as text.
     if (!strcmp(line, "shot")) {
-        static uint8_t pixels[128 * 64];
+        uint8_t* pixels = static_cast<uint8_t*>(heap_caps_malloc_prefer(128 * 64, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_8BIT));
+        if (!pixels) return;
         inkArduboyPixels(pixels);
         char row[129]; row[128] = 0;
         for (int y = 0; y < 64; ++y) {
             for (int x = 0; x < 128; ++x) row[x] = pixels[y * 128 + x] ? '#' : '.';
             Serial.println(row);
         }
+        heap_caps_free(pixels);
         Serial.printf("Inkade AVR: awake %u%%, tone %u Hz\n", inkAvrBusyPercent(), inkAvrToneHz());
         return;
     }
@@ -431,6 +449,30 @@ void AppPaperboy::inspectSlots() {
         _slots[i] = EbookFS.exists(path) || EbookFS.exists(path + ".bak");
     }
 }
+// Metalio: the frame's Game Boy / NES sound to the speaker (emulator task,
+// under the core lock, after each frame). Silent at volume 0.
+void AppPaperboy::streamAudio() {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    const uint8_t volume = _audioVolume.load();
+    if (!volume) return;
+    const int64_t started = esp_timer_get_time();
+    size_t frames = 0; unsigned rate = 0;
+    const int16_t* samples = inkConsoleAudio(&frames, &rate);
+    if (samples && frames) MetalioAudio::stream(samples, frames, rate, volume);
+    _audioUs.fetch_add(uint32_t(esp_timer_get_time() - started));
+    _audioFrames.fetch_add(1);
+#endif
+}
+
+// Silence now (pause, exit, another game, sleep); the next frame's sound
+// starts the stream again.
+void AppPaperboy::stopAudio() {
+    SoundMgr::getInstance().tone(0);
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    MetalioAudio::streamStop();
+#endif
+}
+
 void AppPaperboy::pauseGame() {
     _playing = false; _buttons = 0;
     SoundMgr::getInstance().tone(0);
@@ -438,6 +480,7 @@ void AppPaperboy::pauseGame() {
     DisplayMgr::getInstance().getDisplay().setGameMode(false);
     xSemaphoreTake(_mutex, portMAX_DELAY); // Wait for a complete core frame.
     xSemaphoreGive(_mutex);
+    stopAudio();  // after the last frame: nothing streams after this
     _paused = true; _confirmation = 0; _redraw = true;
     inspectSlots();
 }
@@ -466,11 +509,15 @@ void AppPaperboy::exitGame() {
     inkConsoleClose(); free(_rom); _rom=nullptr;
     if(_romFile)_romFile.close();
     xSemaphoreGive(_mutex);
+    stopAudio();
     _savePath = ""; _paused = false; _confirmation = 0; _redraw = true;
     _message = _coreFault ? "Game stopped. Previous saves kept." : "Game saved. Tap it to resume.";
 }
 
 void AppPaperboy::stop() {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    InputMgr::getInstance().setGameKeys(false);
+#endif
     if (!_storageOwned) {
         InputMgr::getInstance().clearCallback(); InputMgr::getInstance().clearTouchCallback(); return;
     }
@@ -493,6 +540,7 @@ void AppPaperboy::stop() {
         _frameReady = false;
         xSemaphoreGive(_mutex);
     }
+    stopAudio();  // also on the way to sleep (stopForSleep)
     _savePath = "";
     _paused = false; _confirmation = 0;
     GamepadMgr::getInstance().setRawMode(false);
@@ -579,6 +627,7 @@ void AppPaperboy::openBook(const String& path) {
     if (builtIn < 0 && !inkRomSizeValid(selected,bytes)) { _message = "Invalid ROM size for this system"; _redraw = true; return; }
     xSemaphoreTake(_mutex, portMAX_DELAY);
     inkConsoleClose(); free(_rom); _rom = nullptr;
+    stopAudio();  // the previous game's sound ends here
     // No renderer may retain a borrowed frame while changing its allocation.
     // Keep the larger NES allocations in PSRAM, leaving internal RAM
     // available for display DMA. GB retains its internal-first preference.
@@ -591,7 +640,12 @@ void AppPaperboy::openBook(const String& path) {
     }
     d.setNesGame(_nesVideo);
     auto placeFrame = [selected](uint8_t*& frame, size_t size) {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        const bool wantInternal=false;  // PSRAM: internal RAM is for Wi-Fi, Bluetooth, sound, SD
+        (void)selected;
+#else
         const bool wantInternal=selected==INK_SYSTEM_GB;
+#endif
         if (esp_ptr_internal(frame)==wantInternal) return;
         uint8_t* replacement=wantInternal ?
             (uint8_t*)heap_caps_calloc(size,1,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT) :
@@ -655,7 +709,10 @@ void AppPaperboy::openBook(const String& path) {
         _coreFault = false; _paused = false; _confirmation = 0;
         inspectSlots();
         bool autoFailed = _slots[0] && !loadState(0);
-        _videoEnabled = true;
+        // Without the fast video scan every new frame is a partial update of
+        // the game window (refreshGame(clean, false)); refreshGame(smooth)
+        // returning false also falls back to that.
+        _videoEnabled = INKADE_VIDEO_SCAN || INKADE_INKBOY_VIDEO;
         _redraw = false;
         _forceClean = true; // Establish the first game frame at full contrast.
         _renderUs = _refreshUs = _regularUpdates = 0;
@@ -665,7 +722,15 @@ void AppPaperboy::openBook(const String& path) {
         resetFrameTiming();
         Serial.println(_nesVideo ? "Inkade NES 2x: native 256x240, window 512x480, four shades, fixed Contrast" :
                                   INKBOY_GB_VIDEO_LOG);
-        Serial.printf("Game core: %s; %u us/frame (grayscale, no audio); CPU %u MHz\n",inkConsoleName(),_gamePeriodUs,getCpuFrequencyMhz());
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        // Sound on the speaker / earbuds, at the touch-sound volume.
+        const char* audio = inkConsoleSystem() == INK_SYSTEM_GB ? "grayscale, sound: APU 44.1 kHz -> 16 kHz speaker" :
+                            inkConsoleSystem() == INK_SYSTEM_NES ? "grayscale, sound: APU 16 kHz speaker" :
+                                                                   "sound: beeper tones";
+#else
+        const char* audio = "grayscale, no audio";
+#endif
+        Serial.printf("Game core: %s; %u us/frame (%s); CPU %u MHz\n",inkConsoleName(),_gamePeriodUs,audio,getCpuFrequencyMhz());
         _lastClean = _lastStats = millis(); _frames = 0; _drawnFrames = 0; _updates = 0;
         if (autoFailed) { _paused = true; _redraw = true; }
         else resumeGame();
@@ -687,7 +752,7 @@ void AppPaperboy::tap(uint16_t x, uint16_t y) {
     if (!_playing && !_paused && y < 60 && x >= InkBoyLibraryUi::SETTINGS_X) { openSettings(); return; }
 #endif
     if (!_playing && !_paused && InkBoyLibraryUi::controlsAt(x, y)) { openControls(); return; }
-    if (y < (_playing && _nesVideo ? NesViewport::Y : 60)) { back(); return; }
+    if (y < (_playing && _nesVideo ? NesViewport::Y : InkBoyLibraryUi::HEADER_TAP)) { back(); return; }
     if (_paused) {
         const PauseLayout& p = PAUSE;
         if (_confirmation) {
@@ -709,7 +774,7 @@ void AppPaperboy::tap(uint16_t x, uint16_t y) {
                 _redraw = true;
             }
         } else if (inside(x,y,p.left,p.resumeY,RESUME_W,p.resumeH)) resumeGame();
-#if !INKADE_INKBOY_VIDEO
+#if INKADE_VIDEO_SCAN
         else if (inside(x,y,FPS_BUTTON_X,p.resumeY,FPS_BUTTON_W,p.resumeH)) {
             _fpsCap30 = !_fpsCap30;
             saveFrameRate();
@@ -723,8 +788,13 @@ void AppPaperboy::tap(uint16_t x, uint16_t y) {
             unsigned slot = (y - p.slotY) / p.slotStep;
             if ((y - p.slotY) % p.slotStep < p.slotH) {
                 _selectedSlot = slot;
-                if (x >= p.loadX && x < p.loadX + p.slotButtonW && _slots[slot]) _confirmation = 2;
-                else if (x >= p.saveX && x < p.saveX + p.slotButtonW && slot && !_coreFault) {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+                const int loadX = (slot ? p.loadX : p.saveX) - 8, saveX = p.saveX - 8;  // as drawn
+#else
+                const int loadX = p.loadX, saveX = p.saveX;
+#endif
+                if (x >= loadX && x < loadX + p.slotButtonW && _slots[slot]) _confirmation = 2;
+                else if (x >= saveX && x < saveX + p.slotButtonW && slot && !_coreFault) {
                     if (_slots[slot]) _confirmation = 1; else saveState(slot);
                 }
                 _redraw = true;
@@ -741,6 +811,9 @@ void AppPaperboy::tap(uint16_t x, uint16_t y) {
             _forceClean = true;
             return;
         }
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        back();  // no touch controls: any other tap opens the pause menu
+#endif
         return; // held/multi-touch game controls are sampled separately
     }
     InkSystem tab=InkBoyLibraryUi::tabAt(_systemMask,x,y);
@@ -799,8 +872,16 @@ void AppPaperboy::run(void* argument) {
         previousSync = synchronized;
         // Bound each work batch so stop/save can acquire the core lock promptly.
         // Catch-up executes every core frame; only presentation may skip frames.
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        // A Metalio scan takes 37 ms, 2.24 Game Boy frames: with at most two
+        // per batch the game ran 10% slow (and its sound 10% low). Three keep
+        // up with the 59.7 fps clock (about 8 ms of work at most).
+        constexpr uint32_t BATCH = 3;
+#else
+        constexpr uint32_t BATCH = 2;
+#endif
         const uint32_t due = synchronized ?
-            std::min(uint32_t(2), app->_requestedFrame.load() - app->_producedSequence) : 1;
+            std::min(BATCH, app->_requestedFrame.load() - app->_producedSequence) : 1;
         for (uint32_t frame = 0; frame < due && app->_playing; ++frame) {
             const int64_t coreStarted = esp_timer_get_time();
             // Draw only frames the display will show (InkBoy): in a batch the
@@ -815,9 +896,10 @@ void AppPaperboy::run(void* argument) {
                     app->_emulationUs.fetch_add(esp_timer_get_time() - coreStarted);
                     ++app->_producedSequence;
                     ++app->_frames;
-#if BOOK32_HAS_BUZZER
+#if BOOK32_HAS_BUZZER || BOOK32_HAS_SPEAKER
                     SoundMgr::getInstance().tone(inkConsoleSystem() == INK_SYSTEM_ARDUBOY ? inkArduboyToneHz() : 0);
 #endif
+                    app->streamAudio();
                 } else { app->_failed = true; app->_playing = false; }
                 continue;
             }
@@ -829,10 +911,11 @@ void AppPaperboy::run(void* argument) {
                 const int64_t packingStarted = esp_timer_get_time();
                 app->packVideo(app->_packedFrame);
                 const uint32_t packingUs = esp_timer_get_time() - packingStarted;
-#if BOOK32_HAS_BUZZER
+#if BOOK32_HAS_BUZZER || BOOK32_HAS_SPEAKER
                 // The Arduboy's one-voice beeper fits the piezo buzzer.
                 SoundMgr::getInstance().tone(inkConsoleSystem() == INK_SYSTEM_ARDUBOY ? inkArduboyToneHz() : 0);
 #endif
+                app->streamAudio();
                 app->_packingUs.fetch_add(packingUs);
                 // Drawing + packing cost of a shown frame, smoothed.
                 app->_frameCostUs = (app->_frameCostUs * 7 + int64_t(workUs + packingUs)) / 8;
@@ -881,6 +964,18 @@ void AppPaperboy::update() {
     const bool padHome = PadMapping::pauses(_padMap, padButtons) || KeyMapping::pauses(_keyMap, keys);
     if (padHome && !_padHomeHeld) { _padHomeHeld = true; back(); return; }  // Home pauses
     _padHomeHeld = padHome;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    InputMgr::getInstance().setGameKeys(_playing);
+    {
+        // Game sound follows the touch-sound volume (the volume keys work in
+        // game); the amplifier stays on while it plays.
+        auto& controls = MetalioControls::instance();
+        const uint8_t volume = controls.settings().volume;
+        if (!volume && _audioVolume.load()) MetalioAudio::streamStop();
+        _audioVolume = _playing ? volume : 0;
+        if (_playing && MetalioAudio::streaming()) controls.holdAmplifier();
+    }
+#endif
     if (!_playing) return;
     InputMgr::TouchPoint points[5];
     uint8_t count = InputMgr::getInstance().heldTouches(points);
@@ -913,6 +1008,17 @@ void AppPaperboy::update() {
                       _videoEnabled ? "scan-boundary" : "native-clock fallback", _presentations.fresh,
                       _presentations.repeated, _presentations.skipped, _presentations.maintenance, _snapshotSequence);
         Serial.printf("Inkade presentation: %.1f distinct frames/s\n",_presentations.fresh/seconds);
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        {
+            const uint32_t audioUs = _audioUs.exchange(0), audioFrames = _audioFrames.exchange(0);
+            uint32_t underruns, dropped, buffered;
+            MetalioAudio::streamStats(underruns, dropped, buffered);
+            Serial.printf("Inkade sound: %.3f ms/frame (%s); volume %u; buffered %u ms; underruns %u; dropped %u samples\n",
+                          audioFrames ? audioUs / (1000.f * audioFrames) : 0.f,
+                          MetalioAudio::streaming() ? "playing" : "off", unsigned(_audioVolume.load()),
+                          unsigned(buffered / 16), unsigned(underruns), unsigned(dropped));
+        }
+#endif
         _presentations.clearCounts();
         _renderUs = _refreshUs = _regularUpdates = 0;
         _updates = 0; _lastStats = millis();
@@ -922,7 +1028,9 @@ void AppPaperboy::update() {
 void AppPaperboy::paintGame() {
     auto& d = DisplayMgr::getInstance().getDisplay();
     d.setFullWindow(); d.fillScreen(GxEPD_WHITE);
+#if !defined(BOARD_METALIO_EINK4_PLUS)  // there: the large panel below the game
     label(d, "< Pause / saves", 20, 24);
+#endif
     label(d, inkConsoleName(), PAUSE.systemLabelX, 24, 1);
     InkBoyUi::draw(d,inkConsoleSystem());
 }
@@ -930,11 +1038,23 @@ void AppPaperboy::paintGame() {
 void AppPaperboy::paintPause() {
     auto& d = DisplayMgr::getInstance().getDisplay();
     d.setGameMode(false); d.setFullWindow(); d.fillScreen(GxEPD_WHITE);
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    label(d, "Game saves", 20, 44, 4);  // Resume is the first button below
+#else
     label(d, "< Resume game", 20, 24);
     label(d, "Game saves", 20, 85, 3);
-    auto button = [&](const String& text, int x, int y, int w, int h) {
+#endif
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Centred labels; bold (thick-bordered) for the main action.
+    auto button = [&](const String& text, int x, int y, int w, int h, bool bold = false) {
+        for (int i = 0; i < (bold ? 3 : 1); ++i) d.drawRoundRect(x+i,y+i,w-2*i,h-2*i,10,GxEPD_BLACK);
+        label(d,text,x+(w-int(text.length())*12)/2,y+(h-16)/2);
+    };
+#else
+    auto button = [&](const String& text, int x, int y, int w, int h, bool = false) {
         d.drawRoundRect(x,y,w,h,8,GxEPD_BLACK); label(d,text,x+14,y+(h-16)/2);
     };
+#endif
     const PauseLayout& p = PAUSE;
     if (_confirmation) {
         label(d, _confirmation == 1 ? "Replace this save slot?" :
@@ -944,10 +1064,10 @@ void AppPaperboy::paintPause() {
         button("Cancel",p.left,p.confirmY,p.confirmW,p.confirmH);
         button("Confirm",p.confirmRightX,p.confirmY,p.confirmW,p.confirmH);
     } else {
-        button("Resume game",p.left,p.resumeY,RESUME_W,p.resumeH);
-#if !INKADE_INKBOY_VIDEO
+        button("Resume game",p.left,p.resumeY,RESUME_W,p.resumeH,true);
+#if INKADE_VIDEO_SCAN
         button(_fpsCap30 ? "30 fps" : "60 fps",FPS_BUTTON_X,p.resumeY,FPS_BUTTON_W,p.resumeH);
-        label(d,_fpsCap30 ? "Saves battery" : "Smoother",FPS_BUTTON_X,p.resumeY+p.resumeH+8,1);
+        label(d,_fpsCap30 ? "Saves battery" : "Smoother",FPS_BUTTON_X,p.resumeY+p.resumeH+8,InkBoyLibraryUi::SMALL_TEXT);
 #endif
         if (inkConsoleSystem() == INK_SYSTEM_ARDUBOY) {
             // The game keeps its own saves (its EEPROM, stored on the card).
@@ -960,10 +1080,20 @@ void AppPaperboy::paintPause() {
         }
         for (unsigned i = 0; i < 4; ++i) {
             int y = p.slotY + i*p.slotStep;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+            // Each slot a card; its buttons inside, Load where Save would be
+            // for Auto resume (which can't be saved by hand).
+            d.drawRoundRect(p.left,y-8,p.width,p.slotH+16,10,GxEPD_BLACK);
+            label(d, i ? "Slot " + String(i) : "Auto resume",p.left+16,y+14);
+            label(d,_slots[i] ? "Saved" : "Empty",p.left+16,y+48);
+            if (i) button("Save",p.saveX-8,y+6,p.slotButtonW,p.slotH-12);
+            if (_slots[i]) button("Load",(i ? p.loadX : p.saveX)-8,y+6,p.slotButtonW,p.slotH-12);
+#else
             label(d, i ? "Slot " + String(i) : "Auto resume",p.left,y+10);
             label(d,_slots[i] ? "Saved" : "Empty",p.left,y+37);
             if (i) button("Save",p.saveX,y,p.slotButtonW,p.slotH);
             if (_slots[i]) button("Load",p.loadX,y,p.slotButtonW,p.slotH);
+#endif
         }
         button("Save & exit to ROM list",p.left,p.exitY,p.width,p.exitH);
         button("Restart game",p.left,p.restartY,p.width,p.restartH);

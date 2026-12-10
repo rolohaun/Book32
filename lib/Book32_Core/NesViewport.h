@@ -12,7 +12,12 @@
 // ordered coverage preserves four gray levels without filtering adjacent pixels.
 namespace NesViewport {
 constexpr int SOURCE_W=256, SOURCE_H=240, SCALE=2;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+constexpr int X=78, Y=72, W=512, H=480;  // centered across the 668-wide canvas
+static_assert(GameViewport::PANEL_H-X-W==X,"NES centered both orientations");
+#else
 constexpr int X=6, Y=48, W=512, H=480;
+#endif
 constexpr int ROW_BYTES=SOURCE_H/4, PACKED_BYTES=SOURCE_W*ROW_BYTES;
 constexpr int HISTORY_BYTES=SOURCE_W*SOURCE_H*9/8;
 constexpr int HISTORY_BANKS=NesHistoryMemory::BANKS, HISTORY_BANK_ROWS=SOURCE_W/HISTORY_BANKS;

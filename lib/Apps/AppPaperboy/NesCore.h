@@ -24,6 +24,9 @@ const char* inkNesError(void);
 size_t inkNesStateSize(void);
 bool inkNesStateExport(void* state,size_t bytes);
 bool inkNesStateImport(const void* state,size_t bytes);
+// The APU's mono samples for the frame just run (Nofrendo renders them each
+// frame), at *rate Hz; borrowed until the next frame.
+const int16_t* inkNesAudio(size_t* frames,unsigned* rate);
 #ifdef __cplusplus
 }
 #endif

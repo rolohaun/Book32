@@ -32,7 +32,7 @@
 #endif // __LINUX__
 #include "FastEPD.inl"
 #include "bb_ep_gfx.inl"
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if FASTEPD_INKDECK_VIDEO
 #include "InkDeckVideoPulse.h"
 #include "InkDeckQueuedVideo.h"
 #include "InkDeckNesVideo.h"
@@ -841,8 +841,21 @@ int FASTEPD::partialUpdate(bool bKeepOn, int iStartLine, int iEndLine)
     return bbepPartialUpdate(&_state, bKeepOn, iStartLine, iEndLine);
 } /* partialUpdate() */
 
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if FASTEPD_INKDECK_VIDEO
+// Video DMA rows: the LILYGO's buffers are declared exactly as before; the
+// Metalio's rows start on 64-byte boundaries (its 320-byte stride keeps every
+// row aligned) in case IDF 6.1's i80 DMA wants burst-aligned internal buffers.
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#define FASTEPD_VIDEO_ROW_ALIGN __attribute__((aligned(64)))
+#else
+#define FASTEPD_VIDEO_ROW_ALIGN
+#endif
 namespace {
+// Bytes per DMA row transaction: one 2-bit drive code per native pixel plus
+// the panel's trailing line padding. LILYGO: 960/4 + 16 = 256.
+inline int videoStride(const FASTEPDSTATE& state) {
+    return state.native_width / 4 + state.panelDef.iLinePadding;
+}
 struct NesScanProfile {
     uint32_t* stages;
     uint32_t begin() const { return micros(); }
@@ -857,15 +870,30 @@ struct ResidentNesHistory {
 int FASTEPD::videoScan(const BB_RECT& rect, const uint8_t* source, uint8_t* history, bool resetHistory, int rowRepeat, bool reverseNesRows, uint8_t* const* nesBanks, int nesBankRows)
 {
     if (_videoFault) return BBEP_IO_ERROR;
-    // This path is deliberately limited to the validated H752-01 mapping.
-    if (!source || (!history && !nesBanks) || _state.iPanelType != BB_PANEL_EPDIY_V7 ||
+    // This path is deliberately limited to each board's validated panel mapping.
+    // Both write rows exactly as the normal 1-bit path does (no mirror flags):
+    // 2 bits per native pixel, MSB first, over an 8-bit i80 bus.
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Metalio E-INK4 Plus: 1216 x 684 native, 8-bit bus, 16 bytes of padding.
+    // Only the Inkade windows: GB 3x (432 x 480 native) and NES 2x (480 x 512).
+    const bool panelOk = _state.iPanelType == BB_PANEL_METALIO_PLUS &&
+        _state.native_width == 1216 && _state.native_height == 684 &&
+        _state.panelDef.iLinePadding == 16 && _state.panelDef.bus_width == 8 &&
+        (rowRepeat == 2 || (rowRepeat == 3 && rect.w == 432 && rect.h == 480));
+#else
+    // H752-01 (EPDiy V7 mapping): 960 x 540 native, 16 bytes of padding.
+    const bool panelOk = _state.iPanelType == BB_PANEL_EPDIY_V7 &&
+        _state.native_width == 960 && _state.panelDef.iLinePadding == 16;
+#endif
+    const int stride = videoStride(_state);
+    if (!source || (!history && !nesBanks) || !panelOk ||
         _state.mode != BB_MODE_1BPP || _state.iFlags != BB_PANEL_FLAG_NONE ||
         rect.x < 0 || rect.y < 0 || rect.w <= 0 || rect.h <= 0 ||
         (rowRepeat < 1 || rowRepeat > 3) ||
         (rowRepeat==2 && (_videoPulses!=6 || _videoSettledBoost || rect.w!=480 || rect.h!=512)) ||
         (rowRepeat!=2 && nesBanks) ||
         (rect.x & 7) || (rect.w % 24) || (rect.h % rowRepeat) ||
-        _state.native_width != 960 || _state.panelDef.iLinePadding != 16 ||
+        stride > FASTEPD_VIDEO_MAX_STRIDE ||
         rect.x + rect.w > _state.native_width || rect.y + rect.h > _state.native_height)
         return BBEP_ERROR_BAD_PARAMETER;
     if(nesBanks) {
@@ -885,7 +913,7 @@ int FASTEPD::videoScan(const BB_RECT& rect, const uint8_t* source, uint8_t* hist
     static const InkDeckVideoPulse::NesPackedLut nesLut;
     // Include each row's trailing clocks in its OWN DMA allocation. Padding
     // must never overlap the other row while it is being prepared.
-    DMA_ATTR static uint8_t rows[5 * 256];
+    DMA_ATTR static uint8_t rows[5 * FASTEPD_VIDEO_MAX_STRIDE] FASTEPD_VIDEO_ROW_ALIGN;
     // On any transport failure the pulse history is no longer authoritative.
     // Fail closed and remove panel power; do not retry with partially advanced
     // history. DMA storage is static and stays alive even if the bus has hung.
@@ -911,6 +939,15 @@ int FASTEPD::videoScan(const BB_RECT& rect, const uint8_t* source, uint8_t* hist
     const bool profileNes=rowRepeat==2 && !resetHistory && _videoQueued && (++nesScans%180==0);
     uint32_t nesStages[4]={};
     const uint32_t profileStarted=profileNes ? micros() : 0;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Bring-up record, once per video start or clean (history reset).
+    if (resetHistory)
+        Serial.printf("Metalio video scan: %d row bytes (%d + %d padding), %d rows%s, %u pulses, %s transport, %d MHz pixel clock, rect %d,%d %dx%d\n",
+                      stride, _state.native_width / 4, _state.panelDef.iLinePadding,
+                      _state.native_height, _videoScanTail ? " + tail" : "", unsigned(_videoPulses),
+                      _videoQueued ? "queued" : "serial", int(_state.panelDef.bus_speed / 1000000),
+                      rect.x, rect.y, rect.w, rect.h);
+#endif
     if (!waitSerial(0)) return fail();
     bbepRowControl(&_state, ROW_START);
     bool success;
@@ -934,13 +971,13 @@ int FASTEPD::videoScan(const BB_RECT& rect, const uint8_t* source, uint8_t* hist
                 return esp_lcd_panel_io_tx_color(io_handle, -1, row,
                     outPitch + _state.panelDef.iLinePadding) == ESP_OK;
             };
-        if(profileNes) success=InkDeckVideoPulse::queueNes(nesLut,source,history,rows,256,
+        if(profileNes) success=InkDeckVideoPulse::queueNes(nesLut,source,history,rows,stride,
             _state.native_height,rect.x,rect.y,rect.w,rect.h,resetHistory,reverseNesRows,sendQueued,waitQueued,
             _videoScanTail,true,nesBanks,nesBankRows,NesScanProfile{nesStages},ResidentNesHistory{});
-        else if(rowRepeat==2) success=InkDeckVideoPulse::queueNes(nesLut,source,history,rows,256,
+        else if(rowRepeat==2) success=InkDeckVideoPulse::queueNes(nesLut,source,history,rows,stride,
             _state.native_height,rect.x,rect.y,rect.w,rect.h,resetHistory,reverseNesRows,sendQueued,waitQueued,
             _videoScanTail,true,nesBanks,nesBankRows,InkDeckVideoPulse::NoNesScanProfile{},ResidentNesHistory{});
-        else success = InkDeckVideoPulse::queueTriples(pulseLut, source, history, rows, 256,
+        else success = InkDeckVideoPulse::queueTriples(pulseLut, source, history, rows, stride,
             _state.native_height, rect.x, rect.y, rect.w, rect.h, resetHistory,sendQueued, waitQueued, _videoScanTail, rowRepeat);
         // Completed is release-published only after the final callback stops
         // accessing these pins. Ordinary FastEPD calls can now use their ISR.
@@ -953,10 +990,10 @@ int FASTEPD::videoScan(const BB_RECT& rect, const uint8_t* source, uint8_t* hist
                 return esp_lcd_panel_io_tx_color(io_handle, -1, row,
                     outPitch + _state.panelDef.iLinePadding) == ESP_OK;
             };
-        if(rowRepeat==2) success=InkDeckVideoPulse::queueNes(nesLut,source,history,rows,256,
+        if(rowRepeat==2) success=InkDeckVideoPulse::queueNes(nesLut,source,history,rows,stride,
             _state.native_height,rect.x,rect.y,rect.w,rect.h,resetHistory,reverseNesRows,sendSerial,waitSerial,
             _videoScanTail,false,nesBanks,nesBankRows,InkDeckVideoPulse::NoNesScanProfile{},ResidentNesHistory{});
-        else success = InkDeckVideoPulse::scanTriplesChecked(pulseLut, source, history, rows, 256,
+        else success = InkDeckVideoPulse::scanTriplesChecked(pulseLut, source, history, rows, stride,
             _state.native_height, rect.x, rect.y, rect.w, rect.h, resetHistory,sendSerial, waitSerial, _videoScanTail, rowRepeat);
     }
     if (!success) return fail();
@@ -979,7 +1016,9 @@ int FASTEPD::videoNeutral()
     if (!_state.pwr_on) return BBEP_SUCCESS;
     // A bounded neutral scan is mandatory before saves or arbitrary app work.
     // Do not use bbepClear's unbounded transport waits in the experimental path.
-    DMA_ATTR static uint8_t neutral[256] = {};
+    // One all-neutral row (drive codes 0) plus line padding; LILYGO 256 bytes.
+    DMA_ATTR static uint8_t neutral[FASTEPD_VIDEO_MAX_STRIDE] FASTEPD_VIDEO_ROW_ALIGN = {};
+    const int stride = videoStride(_state);
     const auto fail = [this]() {
         __atomic_store_n(&video_queue_active, 0, __ATOMIC_RELEASE);
         _videoFault = true;
@@ -995,6 +1034,7 @@ int FASTEPD::videoNeutral()
         }
         return true;
     };
+    if (stride > (int)sizeof(neutral)) return fail();
     if (!wait()) return fail();
     bbepRowControl(&_state, ROW_START);
     const int rows = _state.native_height + (_videoScanTail ? 1 : 0);
@@ -1003,7 +1043,7 @@ int FASTEPD::videoNeutral()
         if (y) bbepRowControl(&_state, ROW_STEP);
         gpio_set_level((gpio_num_t)_state.panelDef.ioCKV, 1);
         dma_is_done = false;
-        if (esp_lcd_panel_io_tx_color(io_handle, -1, neutral, sizeof(neutral)) != ESP_OK)
+        if (esp_lcd_panel_io_tx_color(io_handle, -1, neutral, stride) != ESP_OK)
             return fail();
     }
     if (!wait()) return fail();

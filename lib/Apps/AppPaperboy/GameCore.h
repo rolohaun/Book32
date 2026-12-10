@@ -27,6 +27,11 @@ bool inkGameStateExport(void* state, size_t size);
 bool inkGameStateImport(const void* state, size_t size);
 bool inkGameImage(uint8_t* shades);
 bool inkGameRestart(void);
+// The sound of the frame just run: mono samples at *rate Hz (44.1 kHz, about
+// 738 a frame), borrowed until the next call. Renders the APU's channels, so
+// call once after each frame (shown or hidden), under the core lock. NULL
+// when there is no game or no memory for the buffers.
+const int16_t* inkGameAudio(size_t* frames, unsigned* rate);
 #ifdef __cplusplus
 }
 #endif

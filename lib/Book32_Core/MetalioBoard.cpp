@@ -2,6 +2,18 @@
 #if defined(BOARD_METALIO_EINK4_PLUS)
 #include <Arduino.h>
 #include <Wire.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
+// Read-modify-write of the expander's output latch happens from the loop, the
+// touch task (motor off) and FastEPD (the TPS65185 lines): one at a time.
+static SemaphoreHandle_t s_expanderLock = nullptr;
+extern "C" void metalio_expander_lock(void) {
+    if (s_expanderLock) xSemaphoreTakeRecursive(s_expanderLock, portMAX_DELAY);
+}
+extern "C" void metalio_expander_unlock(void) {
+    if (s_expanderLock) xSemaphoreGiveRecursive(s_expanderLock);
+}
 
 namespace MetalioBoard {
 namespace {
@@ -39,10 +51,13 @@ bool ready() { return booted; }
 
 bool setOutput(uint8_t pin, bool high) {
     if (pin > 15) return false;
+    metalio_expander_lock();
     uint16_t latch;
-    if (!readWord(REG_OUTPUT, latch)) return false;
+    bool ok = readWord(REG_OUTPUT, latch);
     const uint16_t mask = uint16_t(1) << pin;
-    return writeWord(REG_OUTPUT, high ? latch | mask : latch & ~mask);
+    if (ok) ok = writeWord(REG_OUTPUT, high ? latch | mask : latch & ~mask);
+    metalio_expander_unlock();
+    return ok;
 }
 
 bool readInputs(uint16_t& value) { return readWord(REG_INPUT, value); }
@@ -55,6 +70,7 @@ uint16_t heldKeys() {
 
 bool begin(uint32_t waitMs) {
     if (booted) return true;
+    if (!s_expanderLock) s_expanderLock = xSemaphoreCreateRecursiveMutex();
     Wire.begin(TOUCH_SDA, TOUCH_SCL, 400000);
     Wire.setTimeOut(20);
     uint16_t latch = 0, config = 0xFFFF;

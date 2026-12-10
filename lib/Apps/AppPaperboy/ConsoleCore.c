@@ -1,4 +1,4 @@
-#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY)
+#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 #include "ConsoleCore.h"
 #include "NesCore.h"
 #include "arduboy/ArduboyCore.h"
@@ -68,5 +68,11 @@ unsigned inkConsolePeriod(void){
     return activeSystem==INK_SYSTEM_NES?inkNesPeriod():16743;}
 size_t inkConsoleStateSize(void){return activeSystem==INK_SYSTEM_GB?inkGameStateSize():activeSystem==INK_SYSTEM_NES?inkNesStateSize():0;}
 bool inkConsoleStateExport(void* data,size_t bytes){return activeSystem==INK_SYSTEM_GB?inkGameStateExport(data,bytes):activeSystem==INK_SYSTEM_NES&&inkNesStateExport(data,bytes);}
+const int16_t* inkConsoleAudio(size_t* frames,unsigned* rate){
+    *frames=0;*rate=0;
+    if(activeSystem==INK_SYSTEM_GB)return inkGameAudio(frames,rate);
+    if(activeSystem==INK_SYSTEM_NES)return inkNesAudio(frames,rate);
+    return NULL;
+}
 bool inkConsoleStateImport(const void* data,size_t bytes){return activeSystem==INK_SYSTEM_GB?inkGameStateImport(data,bytes):activeSystem==INK_SYSTEM_NES&&inkNesStateImport(data,bytes);}
 #endif

@@ -5,6 +5,7 @@
 #include "../../include/Config.h"
 #include "../../include/NetworkState.h"
 #include <WiFi.h>
+#include "../Book32_Core/GamepadMgr.h"
 #if BOOK32_HAS_INKBOY
 #include "NetworkWork.h"
 #endif
@@ -78,7 +79,7 @@ void HomeServices::wifiWakeWork(void* parameter) {
         return;
     }
 
-    WiFi.mode(WIFI_STA);
+    GamepadMgr::wifiMode(WIFI_STA);
     WiFi.begin();
 
     int attempts = 0;
@@ -108,8 +109,7 @@ void HomeServices::wifiWakeWork(void* parameter) {
             }
 #endif
             WebMgr::getInstance().stop();
-            WiFi.disconnect(false);
-            WiFi.mode(WIFI_OFF);
+            GamepadMgr::wifiOff();
             self->_wifiStarting = false;
             self->_changed = true;
             self->_wifiTaskHandle = nullptr;
@@ -155,7 +155,7 @@ void HomeServices::startHotspot() {
     if (_hotspotActive || offlineAppActive()) return;
 
     Serial.println("Home: starting InkDeck management hotspot (offline)");
-    WiFi.mode(WIFI_AP_STA);  // AP serves the web UI; STA stays available for joining a network
+    GamepadMgr::wifiMode(WIFI_AP_STA);  // AP serves the web UI; STA stays available for joining a network
     WiFi.softAP(AP_SSID);
     delay(100);  // Let the AP interface come up before binding the server
     WebMgr::getInstance().init();
@@ -172,7 +172,7 @@ void HomeServices::stopHotspot() {
     Serial.println("Home: stopping management hotspot");
     WiFi.softAPdisconnect(true);
     // Drop back to station-only; preserves an active connection if one exists.
-    WiFi.mode(WIFI_STA);
+    GamepadMgr::wifiMode(WIFI_STA);
     _hotspotActive = false;
 }
 
@@ -192,7 +192,7 @@ void HomeServices::ensureWifiAwake() {
     // A failed or cancelled attempt leaves STA enabled. Do not continually
     // retry it and starve the interactive scanner. Wi-Fi is woken here only
     // after the reader deliberately powered the radio fully off.
-    if (WiFi.getMode() != WIFI_OFF) {
+    if (WiFi.getMode() != WIFI_OFF && !GamepadMgr::wifiParked()) {
         _wifiStarting = false;
         return;
     }

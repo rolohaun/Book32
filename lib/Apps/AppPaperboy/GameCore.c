@@ -1,4 +1,4 @@
-#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY)
+#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 // CrankBoy's DMG and CGB interpreters, with InkDeck storage/display adapters.
 #define PGB_IMPL
 #include "crankboy/peanut_gb.h"
@@ -61,7 +61,14 @@ uint8_t* inkCrankRomBank(uint8_t* rom, unsigned bank, unsigned slot) {
 }
 
 void* inkCrankAlloc(size_t bytes) {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Internal RAM only while plenty stays free: Wi-Fi, Bluetooth, sound and
+    // the SD card's DMA share it, and the S31 has speed to spare for PSRAM.
+    void* p = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= bytes + 48 * 1024
+                  ? heap_caps_calloc(1, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : NULL;
+#else
     void* p = heap_caps_calloc(1, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#endif
     if (!p) p = heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!p) { snprintf(errorText, sizeof(errorText), "Not enough CrankBoy memory"); longjmp(failure, 1); }
     return p;
@@ -78,7 +85,9 @@ static void fail(gb_s* gb, enum gb_error_e code, uint16_t address) {
 void __gb_on_breakpoint(gb_s* gb, int number) { fail(gb, GB_INVALID_OPCODE, gb->cpu_reg.pc); }
 void __gb_dump_vram(gb_s* gb) { (void)gb; }
 
+static void freeAudio(void);
 void inkGameClose(void) {
+    freeAudio();
     if (core) { free(core->cgb_bg_palette); free(core->cgb_obj_palette); }
     free(core); core = NULL;
     free(workRam); workRam = NULL;
@@ -138,7 +147,7 @@ bool inkGameOpenBanked(const uint8_t* rom, size_t bytes, InkRomRead read, void* 
     core->gb_cart_ram = cartRam; core->gb_cart_ram_size = ramSize;
     gb_reset(core, core->is_cgb_mode);
     gb_init_lcd(core);
-    core->direct.sound = 1; // APU register/sequencer emulation; no audio output.
+    core->direct.sound = 1; // APU registers/sequencer; inkGameAudio renders them.
     core->direct.frame_skip = 0;
     core->hle_enabled = false;
     hasRtc = rom[0x147] == 0x0f || rom[0x147] == 0x10 || rom[0x147] == 0xfe;
@@ -293,6 +302,46 @@ bool inkGameRestart(void) {
     rtcTick = esp_timer_get_time(); errorText[0] = 0;
     return true;
 }
+// Sound: CrankBoy's fast sound mode keeps the channels (registers, length,
+// envelope, sweep) current as the CPU runs; this renders the frame's samples
+// from them at 44.1 kHz (the rate the APU's timing is written for), the two
+// squares into one buffer and wave + noise into the other, so no int16 sum
+// wraps, then mixes them with saturation. Rendering costs nothing until it
+// is asked for (boards without a speaker never call it).
+#define INK_AUDIO_RATE 44100u
+#define INK_AUDIO_MAX 744  // > 44100 * 70224 / 4194304 = 738.35 per frame
+static int16_t *audioMix, *audioAux;
+static uint32_t audioPhase;  // the fraction of a sample carried between frames
+const int16_t* inkGameAudio(size_t* frames, unsigned* rate) {
+    *frames = 0; *rate = INK_AUDIO_RATE;
+    if (!core) return NULL;
+    if (!audioMix) {
+        // 3 KB, internal RAM first: the channel loops write every sample.
+        audioMix = heap_caps_malloc(2 * INK_AUDIO_MAX * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!audioMix) audioMix = heap_caps_malloc(2 * INK_AUDIO_MAX * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (!audioMix) return NULL;
+        audioAux = audioMix + INK_AUDIO_MAX;
+        audioPhase = 0;
+    }
+    // One frame is 70224 clocks at 4.194304 MHz (also in CGB double speed).
+    audioPhase += INK_AUDIO_RATE * 70224u;
+    const int n = (int)(audioPhase / 4194304u);
+    audioPhase %= 4194304u;
+    memset(audioMix, 0, n * sizeof(int16_t));
+    memset(audioAux, 0, n * sizeof(int16_t));
+    audio_update_square(&core->audio, audioMix, audioMix, false, n);
+    audio_update_square(&core->audio, audioMix, audioMix, true, n);
+    audio_update_wave(&core->audio, audioAux, audioAux, n);
+    audio_update_noise(&core->audio, audioAux, audioAux, n);
+    for (int i = 0; i < n; ++i) {
+        int32_t s = (int32_t)audioMix[i] + audioAux[i];
+        audioMix[i] = s > 32767 ? 32767 : s < -32768 ? -32768 : (int16_t)s;
+    }
+    *frames = (size_t)n;
+    return audioMix;
+}
+static void freeAudio(void) { free(audioMix); audioMix = audioAux = NULL; }
+
 uint8_t* inkGameRam(size_t* size) { *size = ramSize; return cartRam; }
 bool inkGameDirty(void) { return core && (core->direct.sram_dirty || core->direct.sram_updated); }
 void inkGameSaved(void) { if (core) core->direct.sram_dirty = core->direct.sram_updated = 0; }

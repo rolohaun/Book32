@@ -109,8 +109,7 @@ static void networkStartupWork(void* parameter) {
         if (NetworkWork::gate().paused()) { gNetworkStartupInProgress=false; return; }
 #endif
         WebMgr::getInstance().stop();
-        WiFi.disconnect(false);
-        WiFi.mode(WIFI_OFF);
+        GamepadMgr::wifiOff();
         gNetworkStartupInProgress = false;
         return;
     }
@@ -216,6 +215,12 @@ void setup() {
 #endif
 
     Serial.begin(115200);
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Never wait on the USB serial: with the cable in and nothing reading,
+    // this core blocks each print up to 20 x 100 ms, which froze touch, keys
+    // and the gamepad (every one of them logs). Unread logs are dropped.
+    Serial.setTxTimeoutMs(0);
+#endif
     delay(250);
 #if defined(BOARD_SEEED_STICKY)
     if (wokeFromPowerButton) Serial.println("Woke from deep sleep by power button");
@@ -313,13 +318,31 @@ void setup() {
 }
 
 void loop() {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Diagnostics: name any part of a pass that holds the loop (and so input)
+    // for a quarter of a second or more.
+    uint32_t mark = millis();
+    auto stage = [&mark](const char* what) {
+        const uint32_t now = millis();
+        if (now - mark >= 250) Serial.printf("Loop: %s held the loop %lu ms\n", what, (unsigned long)(now - mark));
+        mark = now;
+    };
+#else
+    auto stage = [](const char*) {};
+#endif
     InputMgr::getInstance().update();
+    stage("input");
     AppMgr::getInstance().update();
+    stage("app update");
     AppMgr::getInstance().draw();  // Trigger app rendering
+    stage("app draw");
     WebMgr::getInstance().update();
+    stage("web");
     BatteryMgr::getInstance().update();  // Check charging state and critical battery
     BatteryMgr::getInstance().drawStatusIndicator();  // Update charging indicator on e-ink (partial)
+    stage("battery");
     DisplayMgr::getInstance().update();  // Power the panel down between updates
+    stage("display");
 #if BOOK32_IDLE_ALL_APPS
     // Idle (no input for 1.5 s, at 80 MHz): rest between passes instead of
     // spinning. Input is still polled 100 times a second.

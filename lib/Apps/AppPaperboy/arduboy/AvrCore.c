@@ -8,12 +8,13 @@
 // sleeps between frames). Even so, an emulated instruction costs about 55
 // ESP32-S3 cycles, so a game runs at full speed only while it sleeps more
 // than about 70% of each frame; busier games run slower.
-#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY)
+#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 #include "AvrCore.h"
 #include <stdlib.h>
 #include <string.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <esp_random.h>  // esp_random(): no longer via esp_system.h in ESP-IDF 6
 
 // ---- data space ------------------------------------------------------------
 #define DATA_END 0x0B00  // 32 registers, 224 I/O, 2.5 KB SRAM

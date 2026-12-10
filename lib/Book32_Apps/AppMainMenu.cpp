@@ -11,6 +11,7 @@
 #include "../Book32_Update/GitHubMgr.h"
 #include "HomeServices.h"
 #include "HomeFooter.h"
+#include "../Book32_Core/UiScale.h"
 
 // No title: the tiles start near the top; the footer names InkDeck.
 #if defined(BOARD_SEEED_STICKY)
@@ -18,8 +19,37 @@
 // footer on its 800 px screen.
 static constexpr int MENU_START_Y = 40, MENU_ROW_HEIGHT = 200;
 #else
-static constexpr int MENU_START_Y = 40, MENU_ROW_HEIGHT = 240;
+static constexpr int MENU_START_Y = Ui::y(40), MENU_ROW_HEIGHT = Ui::y(240);
 #endif
+// The icons are 160 px bitmaps, drawn larger on big screens (UiScale.h).
+static constexpr int ICON_BITMAP = 160;
+static constexpr int ICON_SIZE = Ui::s(ICON_BITMAP);
+static constexpr int MENU_FONT = Ui::s(FONT_SIZE_MENU);
+
+// A square 1-bit bitmap at `dst` px, nearest neighbour, in horizontal runs.
+static void drawIcon(Book32Display& display, int x, int y, const uint8_t* bitmap) {
+    if (ICON_SIZE == ICON_BITMAP) {
+        display.drawBitmap(x, y, bitmap, ICON_BITMAP, ICON_BITMAP, GxEPD_BLACK);
+        return;
+    }
+    constexpr int stride = (ICON_BITMAP + 7) / 8;
+    for (int dy = 0; dy < ICON_SIZE; ++dy) {
+        const uint8_t* row = bitmap + (dy * ICON_BITMAP / ICON_SIZE) * stride;
+        int run = -1;
+        for (int dx = 0; dx <= ICON_SIZE; ++dx) {
+            bool on = false;
+            if (dx < ICON_SIZE) {
+                const int sx = dx * ICON_BITMAP / ICON_SIZE;
+                on = pgm_read_byte(row + (sx >> 3)) & (0x80 >> (sx & 7));
+            }
+            if (on && run < 0) run = dx;
+            else if (!on && run >= 0) {
+                display.drawFastHLine(x + run, y + dy, dx - run, GxEPD_BLACK);
+                run = -1;
+            }
+        }
+    }
+}
 // The footer's partial refresh: the Book32's hint line over the home footer.
 static constexpr int FOOTER_H = BOOK32_HAS_TOUCH ? HomeFooter::HEIGHT + 6 : HomeFooter::HEIGHT + 34;
 
@@ -31,7 +61,6 @@ struct MenuDirtyRect {
 };
 
 static MenuDirtyRect menuItemRect(int index, int screenW) {
-    const int ICON_SIZE = 160;
     const int COLS = 2;
     const int ROW_HEIGHT = MENU_ROW_HEIGHT;
     const int START_Y = MENU_START_Y;
@@ -41,7 +70,7 @@ static MenuDirtyRect menuItemRect(int index, int screenW) {
     int row = idx / COLS;
     int x = col * colWidth + (colWidth - ICON_SIZE) / 2;
     int y = START_Y + row * ROW_HEIGHT;
-    return {x - 14, y - 14, ICON_SIZE + 28, ICON_SIZE + 70};
+    return {x - Ui::s(14), y - Ui::s(14), ICON_SIZE + Ui::s(28), ICON_SIZE + Ui::s(70)};
 }
 
 static MenuDirtyRect unionRect(MenuDirtyRect a, MenuDirtyRect b) {
@@ -195,7 +224,6 @@ void AppMainMenu::draw() {
     int16_t screenH = display.height();  // 800
 
     // Layout constants
-    const int ICON_SIZE = 160;
     const int COLS = 2;
     const int ROW_HEIGHT = MENU_ROW_HEIGHT;
     const int START_Y = MENU_START_Y;
@@ -261,19 +289,21 @@ void AppMainMenu::draw() {
 
             const uint8_t* icon = app->getIconImage();
             if (icon) {
-                display.drawBitmap(x, y, icon, ICON_SIZE, ICON_SIZE, GxEPD_BLACK);
+                drawIcon(display, x, y, icon);
 #if BOOK32_HAS_INKBOY
             } else if (strcmp(app->getName(), "Inkade") == 0) {
                 // A 4 px frame as a filled shape minus its inside: nested
                 // outlines with one radius leave gaps in the corners.
-                display.fillRoundRect(x+10,y+32,140,98,24,GxEPD_BLACK);
-                display.fillRoundRect(x+14,y+36,132,90,20,GxEPD_WHITE);
-                display.fillRoundRect(x+35,y+65,46,14,3,GxEPD_BLACK);
-                display.fillRoundRect(x+51,y+49,14,46,3,GxEPD_BLACK);
-                display.fillCircle(x+119,y+63,10,GxEPD_BLACK);
-                display.fillCircle(x+98,y+86,10,GxEPD_BLACK);
-                display.fillRoundRect(x+61,y+111,17,5,2,GxEPD_BLACK);
-                display.fillRoundRect(x+88,y+111,17,5,2,GxEPD_BLACK);
+                // Drawn for the 160 px icon; Ui::s scales it with ICON_SIZE.
+                using Ui::s;
+                display.fillRoundRect(x+s(10),y+s(32),s(140),s(98),s(24),GxEPD_BLACK);
+                display.fillRoundRect(x+s(14),y+s(36),s(132),s(90),s(20),GxEPD_WHITE);
+                display.fillRoundRect(x+s(35),y+s(65),s(46),s(14),s(3),GxEPD_BLACK);
+                display.fillRoundRect(x+s(51),y+s(49),s(14),s(46),s(3),GxEPD_BLACK);
+                display.fillCircle(x+s(119),y+s(63),s(10),GxEPD_BLACK);
+                display.fillCircle(x+s(98),y+s(86),s(10),GxEPD_BLACK);
+                display.fillRoundRect(x+s(61),y+s(111),s(17),s(5),s(2),GxEPD_BLACK);
+                display.fillRoundRect(x+s(88),y+s(111),s(17),s(5),s(2),GxEPD_BLACK);
 #endif
             } else {
                 display.drawRect(x, y, ICON_SIZE, ICON_SIZE, GxEPD_BLACK);
@@ -281,14 +311,14 @@ void AppMainMenu::draw() {
 
 #if BOOK32_HAS_TOUCH
             String name = app->getName();
-            int nameWidth = fontMgr.getTextWidth(name.c_str(), FONT_SIZE_MENU);
+            int nameWidth = fontMgr.getTextWidth(name.c_str(), MENU_FONT);
             int nameX = x + (ICON_SIZE - nameWidth) / 2;
-            fontMgr.drawText(display, name.c_str(), nameX, y + ICON_SIZE + 25, FONT_SIZE_MENU, GxEPD_BLACK);
+            fontMgr.drawText(display, name.c_str(), nameX, y + ICON_SIZE + Ui::s(25), MENU_FONT, GxEPD_BLACK);
 #else
             const char* name = app->getName();
-            int nameWidth = fontMgr.getTextWidth(name, FONT_SIZE_MENU);
+            int nameWidth = fontMgr.getTextWidth(name, MENU_FONT);
             int nameX = x + (ICON_SIZE - nameWidth) / 2;
-            fontMgr.drawText(display, name, nameX, y + ICON_SIZE + 25, FONT_SIZE_MENU, GxEPD_BLACK);
+            fontMgr.drawText(display, name, nameX, y + ICON_SIZE + Ui::s(25), MENU_FONT, GxEPD_BLACK);
 #endif
         }
 
@@ -311,12 +341,12 @@ void AppMainMenu::draw() {
                 display.drawRect(x - 7, y - 7, ICON_SIZE + 14, ICON_SIZE + 14, GxEPD_BLACK);
             }
 
-            display.drawBitmap(x, y, icon_update_160x160, ICON_SIZE, ICON_SIZE, GxEPD_BLACK);
+            drawIcon(display, x, y, icon_update_160x160);
 
             String updateText = "Update " + HomeServices::getInstance().updateVersion();
-            int nameWidth = fontMgr.getTextWidth(updateText.c_str(), FONT_SIZE_MENU);
+            int nameWidth = fontMgr.getTextWidth(updateText.c_str(), MENU_FONT);
             int nameX = x + (ICON_SIZE - nameWidth) / 2;
-            fontMgr.drawText(display, updateText.c_str(), nameX, y + ICON_SIZE + 25, FONT_SIZE_MENU, GxEPD_BLACK);
+            fontMgr.drawText(display, updateText.c_str(), nameX, y + ICON_SIZE + Ui::s(25), MENU_FONT, GxEPD_BLACK);
         }
 #endif
 

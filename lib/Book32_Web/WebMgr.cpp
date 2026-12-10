@@ -22,6 +22,9 @@
 #include "../../include/Config.h"
 #include "RomUpload.h"
 #include "LilygoControls.h"
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#include "MetalioControls.h"
+#endif
 #include "../Book32_Core/GamepadMgr.h"
 #include "../Book32_Core/AppSelection.h"
 #include "../Book32_Core/ShelfName.h"
@@ -580,7 +583,10 @@ void WebMgr::setupEndpoints() {
         doc["romMaxBytes"] = INK_ROM_MAX_BYTES;
 #endif
 #if BOOK32_PARALLEL_EPD
-        doc["lilygoControls"] = true;
+        doc["lilygoControls"] = true;  // grayscale page options
+#endif
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        doc["metalioControls"] = true;  // light warmth, touch sound and seven keys
 #endif
 #if BOOK32_HAS_PAGE_BOOKS
         // PDFs and CBZs are converted in the browser to pages of this size.
@@ -1162,6 +1168,52 @@ void WebMgr::setupEndpoints() {
     server->addHandler(lilygoSettingsHandler);
 #endif
 
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Metalio: light, touch feedback and what each key does. Saved here (NVS);
+    // the main loop applies the light on its next pass.
+    server->on("/api/settings/metalio", HTTP_GET, [](AsyncWebServerRequest* request) {
+        const auto s = MetalioControls::instance().settings();
+        auto* response = request->beginResponseStream("application/json");
+        DynamicJsonDocument doc(2048);
+        doc["brightness"] = s.brightness; doc["warmth"] = s.warmth;
+        doc["volume"] = s.volume; doc["vibrate"] = s.vibrate;
+        JsonArray keys = doc.createNestedArray("keys");
+        JsonArray keyNames = doc.createNestedArray("keyNames");
+        for (int k = 0; k < MetalioControls::KEY_COUNT; ++k) {
+            keys.add(s.keys[k]);
+            keyNames.add(MetalioControls::keyName(k));
+        }
+        JsonArray actions = doc.createNestedArray("actions");
+        for (int a = 0; a < MetalioControls::ACTION_COUNT; ++a) actions.add(MetalioControls::actionName(a));
+        serializeJson(doc, *response); request->send(response);
+    });
+    auto* metalioSettingsHandler = new AsyncCallbackJsonWebHandler("/api/settings/metalio",
+        [](AsyncWebServerRequest* request, JsonVariant& json) {
+            MetalioControls::Settings s = MetalioControls::instance().settings();
+            if (json["brightness"].is<int>()) s.brightness = constrain(json["brightness"].as<int>(), 10, 100);
+            if (json["warmth"].is<int>()) s.warmth = constrain(json["warmth"].as<int>(), 0, 100);
+            if (json["volume"].is<int>()) s.volume = constrain(json["volume"].as<int>(), 0, 100);
+            if (json["vibrate"].is<bool>()) s.vibrate = json["vibrate"].as<bool>();
+            JsonArray keys = json["keys"].as<JsonArray>();
+            if (!keys.isNull()) {
+                if (keys.size() != MetalioControls::KEY_COUNT) {
+                    request->send(400, "application/json", "{\"status\":\"invalid\"}"); return;
+                }
+                for (int k = 0; k < MetalioControls::KEY_COUNT; ++k) {
+                    const int a = keys[k] | -1;
+                    if (a < 0 || a >= MetalioControls::ACTION_COUNT) {
+                        request->send(400, "application/json", "{\"status\":\"invalid\"}"); return;
+                    }
+                    s.keys[k] = a;
+                }
+            }
+            const bool ok = MetalioControls::instance().save(s);
+            request->send(ok ? 200 : 500, "application/json", ok ? "{\"status\":\"ok\"}" : "{\"status\":\"save_failed\"}");
+        });
+    metalioSettingsHandler->setMethod(HTTP_POST);
+    server->addHandler(metalioSettingsHandler);
+#endif
+
     // API: Reader Progress - GET
     server->on("/api/reader/progress", HTTP_GET, [](AsyncWebServerRequest *request) {
         AsyncResponseStream *response = request->beginResponseStream("application/json");
@@ -1601,8 +1653,8 @@ void WebMgr::setupEndpoints() {
             // Keep the AP up (AP_STA) so the phone stays connected to the page
             // while the station connection is attempted.
             wifi_mode_t mode = WiFi.getMode();
-            if (mode == WIFI_AP) WiFi.mode(WIFI_AP_STA);
-            else if (mode == WIFI_OFF) WiFi.mode(WIFI_STA);
+            if (mode == WIFI_AP) GamepadMgr::wifiMode(WIFI_AP_STA);
+            else if (mode == WIFI_OFF || GamepadMgr::wifiParked()) GamepadMgr::wifiMode(WIFI_STA);
 
             Serial.printf("WiFi connect requested via web: %s\n", ssid.c_str());
             WiFi.begin(ssid.c_str(), password.c_str());

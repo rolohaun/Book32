@@ -10,6 +10,7 @@
 #include "Book32FS.h"
 #include "WebMgr.h"
 #include "Config.h"
+#include "UiScale.h"
 #include "AppSelection.h"
 #include "GitHubMgr.h"
 #include "HomeServices.h"
@@ -19,6 +20,7 @@
 #include "ShelfArt.h"
 #include "ReaderFontSize.h"
 #include <WiFi.h>
+#include "../../Book32_Core/GamepadMgr.h"
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 #include <Fonts/FreeSans9pt7b.h>
@@ -314,7 +316,16 @@ struct Bookcase {
         return -1;
     }
     // The header's one button ("< Menu", "Settings" or "Update").
-    LibraryRect button(bool battery) const { return {w - 20 - 128 - (battery ? 64 : 0), 22, 128, 42}; }
+    // Larger on big screens (UiScale.h); it stays within the header.
+    LibraryRect button(bool battery) const {
+        const int bw = Ui::s(128), bh = min(Ui::s(42), HEADER_H - 30);
+        return {w - 20 - bw - (battery ? 64 : 0), (HEADER_H - bh) / 2, bw, bh};
+    }
+    // Taps for the button: the whole header to the right of the title.
+    bool buttonHit(int x, int y) const {
+        const LibraryRect r = button(false);
+        return y < HEADER_H + 10 && x >= r.x - 24;
+    }
     LibraryRect footer() const { return {0, h - FOOTER_H, w, FOOTER_H}; }
 };
 
@@ -431,11 +442,10 @@ void AppReader::resumeSavedBookOnStart() {
 }
 
 void AppReader::powerDownRadio() {
-    if (WiFi.getMode() == WIFI_OFF) return;
+    if (WiFi.getMode() == WIFI_OFF || GamepadMgr::wifiParked()) return;
     WebMgr::getInstance().stop();
     delay(50);
-    WiFi.disconnect(false);
-    WiFi.mode(WIFI_OFF);
+    GamepadMgr::wifiOff();
     Serial.println("AppReader: WiFi powered down");
 }
 
@@ -495,6 +505,7 @@ void AppReader::start() {
 
 void AppReader::stop() {
     leaveHome();
+    _pageTurnStartedAt = 0;  // a turn not drawn before leaving is not a turn
     BatteryMgr::getInstance().setReaderActive(false);
     // Leaving the reader marks the book closed; sleeping keeps it marked to
     // reopen, as waking restarts the device.
@@ -925,7 +936,7 @@ void AppReader::handleTouch(uint16_t x, uint16_t y) {
     }
 
     const Bookcase shelf(SCREEN_WIDTH, SCREEN_HEIGHT);
-    if (!_home && shelf.button(false).contains(x, y)) {
+    if (!_home && shelf.buttonHit(x, y)) {
         pressLibraryButton(LibraryButton::MENU);
         return;
     }
@@ -1515,9 +1526,10 @@ void AppReader::drawLibrary() {
             if (selected) display.fillRoundRect(r.x, r.y, r.w, r.h, 8, GxEPD_BLACK);
             display.drawRoundRect(r.x, r.y, r.w, r.h, 8, GxEPD_BLACK);
             display.drawRoundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 7, GxEPD_BLACK);
-            const int labelW = textWidthForFont(display, label, &FreeSans12pt7b);
-            drawTextWithFont(display, label, r.x + (r.w - labelW) / 2, r.y + 28, &FreeSans12pt7b,
-                             selected ? GxEPD_WHITE : GxEPD_BLACK);
+            const GFXfont* labelFont = Ui::s(100) > 100 ? &FreeSans18pt7b : &FreeSans12pt7b;
+            const int labelW = textWidthForFont(display, label, labelFont);
+            drawTextWithFont(display, label, r.x + (r.w - labelW) / 2, r.y + r.h / 2 + (Ui::s(100) > 100 ? 12 : 7),
+                             labelFont, selected ? GxEPD_WHITE : GxEPD_BLACK);
         }
 
         // === The shelves: a rounded plank under each row of books ===

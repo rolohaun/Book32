@@ -252,9 +252,10 @@ const BBPANELDEF panelDefs[] = {
     0, 0, 0, 0, 0, 0, 0, u8Ink5V2Matrix, sizeof(u8Ink5V2Matrix), 0, 0}, // BB_PANEL_M5PAPER (IT8951 version)
 // Metalio E-INK4 Plus rev 1.3/1.4: D0-D7 GPIO8-15, XCL16 XLE17 XOE18 XSTL4,
 // SPV35 CKV40; I2C SDA0/SCL1. 20 MHz pixel clock and VCOM 1.20 V as the vendor.
-// No spare GPIO for the LCD driver's D/C line: BB_NOT_USED leaves it unassigned.
+// ESP-IDF 6.1's i80 bus refuses to start without a D/C pin. GPIO47 (camera
+// data D1; the camera is not fitted on these units) takes the dummy D/C line.
 {1216, 684, 20000000, BB_PANEL_FLAG_NONE, {8,9,10,11,12,13,14,15}, 8, BB_NOT_USED, 35, 40, 4, 18, 17,
-    16, BB_NOT_USED, 0, 1, BB_NOT_USED, 0, BB_NOT_USED, u8M5Matrix, sizeof(u8M5Matrix), 16, -1200}, // BB_PANEL_METALIO_PLUS
+    16, BB_NOT_USED, 0, 1, BB_NOT_USED, 0, 47, u8M5Matrix, sizeof(u8M5Matrix), 16, -1200}, // BB_PANEL_METALIO_PLUS
 };
 
 //
@@ -345,9 +346,9 @@ static uint8_t u8Cache[1024]; // used also for masking a row of 2-bit codes, nee
 #ifndef __LINUX__
 static gpio_num_t u8CKV, u8SPH;
 static uint8_t bSlowSPH = 0;
-#if defined(BOARD_LILYGO_T5S3_PRO)
+#if FASTEPD_INKDECK_VIDEO
 // Used only by videoScan's exclusive queued transport. Scalar atomics are
-// lock-free on ESP32-S3; publish pins/count before enabling the ISR branch.
+// lock-free on ESP32-S3 (and S31); publish pins/count before enabling the ISR branch.
 static_assert(__atomic_always_lock_free(sizeof(uint32_t), nullptr), "video ISR counters must be lock-free");
 static uint32_t video_queue_active = 0, video_queue_completed = 0;
 static uint32_t video_queue_total = 0;
@@ -367,8 +368,8 @@ static bool c5_notify_dma_ready(parlio_tx_unit_handle_t handle, const parlio_tx_
 }
 #elif !defined(__LINUX__)
 static bool IRAM_ATTR s3_notify_dma_ready(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_io_event_data_t *edata, void *user_ctx)
-{           
-#if defined(BOARD_LILYGO_T5S3_PRO)
+{
+#if FASTEPD_INKDECK_VIDEO
     if (__atomic_load_n(&video_queue_active, __ATOMIC_ACQUIRE)) {
         const uint32_t completed = __atomic_load_n(&video_queue_completed, __ATOMIC_RELAXED) + 1;
         // IDF's I80 ISR invokes this callback BEFORE starting the next queued
@@ -1284,8 +1285,20 @@ int EPDiyV7IOInit(void *pBBEP)
 
 static int MetalioReadByte(uint8_t addr, uint8_t reg, uint8_t *pValue)
 {
+#ifdef ARDUINO
+    // One locked transaction (repeated start): InkDeck's input task reads the
+    // expander's key inputs from another task, and a read between a separate
+    // pointer write and this read would return the wrong register.
+    Wire.beginTransmission(addr);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) != 0) return 0;
+    if (Wire.requestFrom(addr, (uint8_t)1) != 1) return 0;
+    *pValue = Wire.read();
+    return 1;
+#else
     if (!bbepI2CWrite(addr, &reg, 1)) return 0;
     return bbepI2CRead(addr, pValue, 1) == 1;
+#endif
 }
 
 static int MetalioWriteByte(uint8_t addr, uint8_t reg, uint8_t value)
@@ -1296,14 +1309,20 @@ static int MetalioWriteByte(uint8_t addr, uint8_t reg, uint8_t value)
 
 // Sets the three TPS65185 control lines, leaving the rest of port 0 alone.
 // Retried: a lost write while powering down would leave VCOM on the glass.
+// InkDeck's board code also changes other pins of this latch from other
+// tasks: it provides a lock for the read-modify-write (weak: optional).
+extern "C" void metalio_expander_lock(void) __attribute__((weak));
+extern "C" void metalio_expander_unlock(void) __attribute__((weak));
+
 static int MetalioTpsLines(uint8_t lines)
 {
     for (int attempt = 0; attempt < 3; attempt++) {
         uint8_t u8Out;
-        if (MetalioReadByte(METALIO_EXPANDER, 0x02, &u8Out) &&
-            MetalioWriteByte(METALIO_EXPANDER, 0x02, (u8Out & ~METALIO_TPS_LINES) | (lines & METALIO_TPS_LINES))) {
-            return 1;
-        }
+        if (metalio_expander_lock) metalio_expander_lock();
+        const int ok = MetalioReadByte(METALIO_EXPANDER, 0x02, &u8Out) &&
+            MetalioWriteByte(METALIO_EXPANDER, 0x02, (u8Out & ~METALIO_TPS_LINES) | (lines & METALIO_TPS_LINES));
+        if (metalio_expander_unlock) metalio_expander_unlock();
+        if (ok) return 1;
         delay(2);
     }
     return 0;
@@ -1314,9 +1333,17 @@ static void MetalioPowerDown(FASTEPDSTATE *pState)
     gpio_set_level((gpio_num_t)pState->panelDef.ioOE, 0);
     gpio_set_level((gpio_num_t)METALIO_GPIO_MODE, 0);
     delayMicroseconds(12); // XOE low at least 12 us before the rails drop
-    MetalioTpsLines(METALIO_TPS_WAKEUP); // PWRUP and VCOM off: the rails ramp down
+    // PWRUP and VCOM off: the rails ramp down. Then WAKEUP off: the TPS65185
+    // sleeps. A missed write would leave the rails up and the picture slowly
+    // drifting, so each is checked and retried.
+    int ok = 0;
+    for (int attempt = 0; attempt < 5 && !ok; attempt++) ok = MetalioTpsLines(METALIO_TPS_WAKEUP);
     delay(1);
-    MetalioTpsLines(0); // WAKEUP off: the TPS65185 sleeps
+    int ok2 = 0;
+    for (int attempt = 0; attempt < 5 && !ok2; attempt++) ok2 = MetalioTpsLines(0);
+#ifdef ARDUINO
+    if (!ok || !ok2) Serial.println("FastEPD: Metalio panel power-down write FAILED");
+#endif
     gpio_set_level((gpio_num_t)pState->panelDef.ioSPV, 0);
 }
 

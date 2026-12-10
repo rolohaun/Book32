@@ -88,7 +88,7 @@
             </section>
 
             <section id="games" class="tab-content hidden">
-                <div class="page-heading"><p class="eyebrow">Inkade</p><h1>Your game library</h1><p>Game Boy and Game Boy Color on Sticky and LILYGO, plus NES on LILYGO — in grayscale on e-paper.</p></div>
+                <div class="page-heading"><p class="eyebrow">Inkade</p><h1>Your game library</h1><p>Game Boy and Game Boy Color on Sticky, LILYGO and Metalio, plus NES on LILYGO and Metalio — in grayscale on e-paper.</p></div>
                 <div class="content-grid">
                     <article class="card section-card">
                         <div class="card-heading"><div><h2>Upload a game</h2><p>Upload your legally obtained ROM to <strong>/roms</strong> on the MicroSD card. Inkade sorts it into a Game Boy, NES or Arduboy tab. Existing files are never replaced.</p><p>GB/GBC: up to 8 MB · NES (iNES): up to 2 MB · Arduboy: .hex files for the original Arduboy (games that need the Arduboy FX flash chip will not run). ZIP archives and NES 2.0 are not supported. No Game Boy or NES audio.</p></div></div>
@@ -194,6 +194,21 @@
                         <label class="choice-card"><input type="radio" name="side-button" value="3"><span class="choice-check">✓</span><strong>Disabled</strong></label>
                     </div></fieldset>
                     <div class="action-row"><button id="lilygo-settings-save" class="btn secondary" onclick="saveLilygoControls()">Save light &amp; buttons</button><div id="lilygo-settings-status" class="status-msg" role="status"></div></div>
+                </article>
+                <article id="metalio-settings-card" class="card section-card hidden">
+                    <div class="card-heading"><div><h2>Light, sound &amp; buttons</h2><p>Front light, touch feedback and what each of the seven keys does.</p></div></div>
+                    <label for="metalio-brightness">Front light brightness <strong id="metalio-brightness-label">60%</strong></label>
+                    <input id="metalio-brightness" type="range" min="10" max="100" step="5" value="60" oninput="document.getElementById('metalio-brightness-label').textContent = this.value + '%'" style="width:100%;accent-color:var(--accent);margin:1rem 0 1.5rem">
+                    <label for="metalio-warmth">Warmth <strong id="metalio-warmth-label">Neutral</strong></label>
+                    <input id="metalio-warmth" type="range" min="0" max="100" step="5" value="50" oninput="showMetalioWarmth()" style="width:100%;accent-color:var(--accent);margin:1rem 0 .25rem">
+                    <div style="display:flex;justify-content:space-between;font-size:.85rem;opacity:.7;margin-bottom:1.5rem"><span>Cool</span><span>Warm</span></div>
+                    <label for="metalio-volume">Touch sound volume <strong id="metalio-volume-label">60%</strong></label>
+                    <input id="metalio-volume" type="range" min="0" max="100" step="10" value="60" oninput="document.getElementById('metalio-volume-label').textContent = this.value == 0 ? 'Off' : this.value + '%'" style="width:100%;accent-color:var(--accent);margin:1rem 0 1.5rem">
+                    <div class="inline-setting"><div><label for="metalio-vibrate">Vibrate on touch</label><p>A short buzz when you tap a control. Page turns stay silent.</p></div><input type="checkbox" class="switch" id="metalio-vibrate" aria-label="Vibrate on touch"></div>
+                    <h3 style="margin:1.5rem 0 .5rem">Buttons</h3>
+                    <div id="metalio-keys"></div>
+                    <p style="font-size:.85rem;opacity:.7">Holding BOOT for 2 seconds always puts the device to sleep.</p>
+                    <div class="action-row"><button id="metalio-settings-save" class="btn secondary" onclick="saveMetalioControls()">Save light, sound &amp; buttons</button><div id="metalio-settings-status" class="status-msg" role="status"></div></div>
                 </article>
                 <article class="card section-card update-card">
                     <div class="card-heading"><div><h2>Software update</h2><p>Currently running InkDeck <span id="current-ver">1.5.0</span>.</p></div><span class="version-badge">InkDeck</span></div>

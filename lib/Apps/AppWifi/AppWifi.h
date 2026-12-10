@@ -35,6 +35,9 @@ private:
         READER_DISPLAY,
         SLEEP_SCREEN,
         LIGHT_BUTTONS,
+        METALIO_KEYS,      // Metalio: the keys' layout beside the screen
+        METALIO_KEY_PICK,  // Metalio: the actions for one key
+        METALIO_AUDIO,     // Metalio: Bluetooth earbuds or speaker
         GAMEPAD,
         NETWORK_LIST,
         PASSWORD_KEYBOARD,
@@ -79,6 +82,20 @@ private:
     void beginConnect();
     void returnToMenu();
     void appendKey(char key);
+    void keyboardRedraw(bool textOnly);
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    void metalioTouch(uint16_t x, uint16_t y);
+    void drawMetalioKeys();
+    void drawMetalioKeyPick();
+    int _pickKey = 0;
+    String _keysPadSignature;  // gamepad state last drawn on the Buttons layout
+    void drawMetalioAudio();
+    void metalioAudioTouch(int row);
+    String metalioAudioSignature();
+    String _audioSignature;               // earbuds page state last drawn
+    std::vector<String> _audioAddresses;  // found devices, in drawn row order
+    std::vector<String> _audioNames;
+#endif
     void loadDeviceSettings();
     void saveSleepSettings();
     void saveReaderSettings();
@@ -92,6 +109,10 @@ private:
     void drawLightButtons();
     void drawGamepad();
     void gamepadTouch(int row);
+    void openGamepad();
+    // Back from the gamepad page: Settings, or the Metalio's Buttons layout
+    // (which holds its entry, as home row 6 is Buttons there).
+    void closeGamepad();
     std::vector<String> _padAddresses;   // found pads, in drawn row order
     String _padSignature;                // last drawn gamepad page state
     void drawNetworkList();

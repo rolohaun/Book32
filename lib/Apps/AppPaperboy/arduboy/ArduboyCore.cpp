@@ -2,13 +2,14 @@
 // the built-in games. Drawing goes through Adafruit GFX into the Arduboy's own
 // screen layout (eight-pixel vertical bytes), so games that poke sBuffer
 // directly see what they expect.
-#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY)
+#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 #define INK_ARDUBOY_HOST
 #include "ArduboyCompat.h"
 #include "ArduboyCore.h"
 #include "ArduboyGames.h"
 #include "AvrCore.h"
 #include <Adafruit_GFX.h>
+#include <esp_heap_caps.h>
 
 namespace inkarduboy {
 namespace {
@@ -274,7 +275,10 @@ bool inkArduboyImage(uint8_t* shades) {
     constexpr int PITCH = 160, LEFT = (160 - SCREEN_W) / 2, TOP = (144 - SCREEN_H) / 2;
     memset(shades, 0, 160 * 144);
     if (hexGame) {
-        static uint8_t pixels[SCREEN_W * SCREEN_H];
+        // In PSRAM: internal RAM is kept for Wi-Fi and Bluetooth.
+        static uint8_t* pixels = static_cast<uint8_t*>(
+            heap_caps_malloc_prefer(SCREEN_W * SCREEN_H, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_8BIT));
+        if (!pixels) return false;
         inkAvrPixels(pixels);
         for (int y = 0; y < SCREEN_H; ++y)
             for (int x = 0; x < SCREEN_W; ++x)

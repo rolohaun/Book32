@@ -19,6 +19,15 @@ constexpr int SETTINGS_X=330;
 constexpr int CONTROLS_X=190, CONTROLS_W=130;
 // Controls screen rows.
 constexpr int CTRL_Y=150, CTRL_H=50, CTRL_STEP=56, CTRL_HINT_Y=722;
+#elif defined(BOARD_METALIO_EINK4_PLUS)
+// 668x1200 portrait: wider cards, six to a page, larger touch targets.
+constexpr int CONTENT_W=628, ROWS=6, ROW_Y=272, ROW_H=112, ROW_STEP=122;
+constexpr int TAB_Y=174,TAB_H=64,NAV_Y=1040,NAV_H=70, NAV_W=196, NAV_GAP=20;
+constexpr int PAGE_Y=1132, STATUS_Y=1162, COUNT_Y=246, KICKER_X=468;
+constexpr unsigned TITLE_CHARS=42;
+constexpr int CARD_ART_DY=32, CARD_LINE1_DY=22, CARD_LINE2_DY=46, NAV_SMALL_DY=31, NAV_BIG_DY=27;
+constexpr int CONTROLS_X=KICKER_X, CONTROLS_W=CONTENT_W+20-KICKER_X;
+constexpr int CTRL_Y=170, CTRL_H=66, CTRL_STEP=76, CTRL_HINT_Y=960;
 #else
 constexpr int CONTENT_W=484, ROWS=5, ROW_Y=264, ROW_H=100, ROW_STEP=106;
 constexpr int TAB_Y=174,TAB_H=58,NAV_Y=818,NAV_H=58, NAV_W=144, NAV_GAP=26;
@@ -29,6 +38,12 @@ constexpr int CONTROLS_X=KICKER_X, CONTROLS_W=CONTENT_W+20-KICKER_X;
 constexpr int CTRL_Y=170, CTRL_H=58, CTRL_STEP=66, CTRL_HINT_Y=850;
 #endif
 constexpr int LEFT=20, RIGHT=LEFT+CONTENT_W;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+// Bigger text and real buttons on the large screen.
+constexpr int HEADER_TAP=72, SMALL_TEXT=2, BACK_W=200;
+#else
+constexpr int HEADER_TAP=60, SMALL_TEXT=1;
+#endif
 inline int navX(int index){return LEFT+index*(NAV_W+NAV_GAP);}
 // 0 = previous, 1 = rescan, 2 = next, -1 = none.
 inline int navAt(int x,int y){
@@ -44,7 +59,7 @@ inline InkSystem tabAt(uint8_t mask,int x,int y){
     for(int i=INK_SYSTEM_GB;i<=INK_SYSTEM_ARDUBOY;i++)if(mask&(1<<i)){if(x>=left&&x<left+w)return (InkSystem)i;left+=w+8;}
     return INK_SYSTEM_NONE;
 }
-inline bool controlsAt(int x,int y){return y<60&&x>=CONTROLS_X&&x<CONTROLS_X+CONTROLS_W;}
+inline bool controlsAt(int x,int y){return y<HEADER_TAP&&x>=CONTROLS_X&&x<CONTROLS_X+CONTROLS_W;}
 // Controls screen row under a tap, or -1.
 inline int controlRowAt(int x,int y,int rows){
     if(x<LEFT||x>=RIGHT||y<CTRL_Y)return -1;
@@ -63,11 +78,17 @@ inline void center(Adafruit_GFX& d,const char* s,int x,int y,int w,int size=2,ui
     text(d,s,x+(w-int(strlen(s))*6*size)/2,y,size,color);
 }
 inline void header(Adafruit_GFX& d,uint8_t mask,InkSystem selected,unsigned count){
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    d.fillScreen(1);
+    for(int i=0;i<2;i++){d.drawRoundRect(LEFT+i,10+i,BACK_W-2*i,52-2*i,10,0);d.drawRoundRect(CONTROLS_X+i,10+i,CONTROLS_W-2*i,52-2*i,10,0);}
+    center(d,"< InkDeck",LEFT,28,BACK_W);center(d,"Controls >",CONTROLS_X,28,CONTROLS_W);
+#else
     d.fillScreen(1);text(d,"< InkDeck",LEFT,26);
 #if defined(BOARD_SEEED_STICKY)
     d.drawRoundRect(SETTINGS_X,12,RIGHT-SETTINGS_X,40,8,0);center(d,"Display >",SETTINGS_X,24,RIGHT-SETTINGS_X);
 #endif
     d.drawRoundRect(CONTROLS_X,12,CONTROLS_W,40,8,0);center(d,"Controls >",CONTROLS_X,24,CONTROLS_W);
+#endif
     text(d,"Inkade",LEFT,91,4);text(d,"Your games, one place.",LEFT+2,138,2);
     int left=LEFT,w=tabWidth(mask);char label[24];
     for(int i=INK_SYSTEM_GB;i<=INK_SYSTEM_ARDUBOY;i++)if(mask&(1<<i)){
@@ -75,7 +96,7 @@ inline void header(Adafruit_GFX& d,uint8_t mask,InkSystem selected,unsigned coun
         else d.drawRoundRect(left,TAB_Y,w,TAB_H,10,0);
         center(d,inkSystemName((InkSystem)i),left,TAB_Y+(TAB_H-16)/2,w,2,i==selected?1:0);left+=w+8;
     }
-    snprintf(label,sizeof(label),"%u GAME%s",count,count==1?"":"S");text(d,label,LEFT+4,COUNT_Y,1);
+    snprintf(label,sizeof(label),"%u GAME%s",count,count==1?"":"S");text(d,label,LEFT+4,COUNT_Y,SMALL_TEXT);
 }
 inline void card(Adafruit_GFX& d,unsigned row,const char* name,const char* detail){
     int y=ROW_Y+row*ROW_STEP;
@@ -89,15 +110,25 @@ inline void card(Adafruit_GFX& d,unsigned row,const char* name,const char* detai
     memcpy(first,name,cut);first[cut]=0;text(d,first,84,y+CARD_LINE1_DY,2);
     const char* rest=name+cut;while(*rest==' ')rest++;
     if(*rest){snprintf(second,sizeof(second),"%s",rest);if(strlen(rest)>width)memcpy(second+width-3,"...",3);text(d,second,84,y+CARD_LINE2_DY,2);}
-    text(d,detail,84,y+ROW_H-26,1);text(d,">",RIGHT-26,y+ROW_H-26,2);
+    text(d,detail,84,y+ROW_H-26-(SMALL_TEXT-1)*6,SMALL_TEXT);text(d,">",RIGHT-26,y+ROW_H-26,2);
 }
 inline void footer(Adafruit_GFX& d,unsigned page,unsigned pages,const char* message){
     for(int i=0;i<3;i++)d.drawRoundRect(navX(i),NAV_Y,NAV_W,NAV_H,9,0);
-    center(d,page?"< Previous":"First",navX(0),NAV_Y+NAV_SMALL_DY,NAV_W,1);
+    const int navDy=SMALL_TEXT>1?NAV_BIG_DY:NAV_SMALL_DY;
+    center(d,page?"< Previous":"First",navX(0),NAV_Y+navDy,NAV_W,SMALL_TEXT);
     center(d,"Rescan",navX(1),NAV_Y+NAV_BIG_DY,NAV_W);
-    center(d,page+1<pages?"Next >":"Last",navX(2),NAV_Y+NAV_SMALL_DY,NAV_W,1);
-    char pageLabel[40];snprintf(pageLabel,sizeof(pageLabel),"PAGE %u / %u",page+1,pages?pages:1);center(d,pageLabel,LEFT,PAGE_Y,CONTENT_W,1);
-    char status[80];snprintf(status,sizeof(status),"%.78s",message);center(d,status,LEFT,STATUS_Y,CONTENT_W,1);
+    center(d,page+1<pages?"Next >":"Last",navX(2),NAV_Y+navDy,NAV_W,SMALL_TEXT);
+    char pageLabel[40];snprintf(pageLabel,sizeof(pageLabel),"PAGE %u / %u",page+1,pages?pages:1);center(d,pageLabel,LEFT,PAGE_Y-(SMALL_TEXT-1)*8,CONTENT_W,SMALL_TEXT);
+    char status[80];snprintf(status,sizeof(status),"%.78s",message);
+    if(SMALL_TEXT>1&&int(strlen(status))*6*SMALL_TEXT>CONTENT_W){
+        // Too long for one line at the larger size: two lines, split at a space.
+        const int n=strlen(status);int cut=-1;
+        for(int i=n/2,j=n/2;i>0||j<n;--i,++j){if(i>0&&status[i]==' '){cut=i;break;}if(j<n&&status[j]==' '){cut=j;break;}}
+        if(cut>0&&cut*6*SMALL_TEXT<=CONTENT_W&&(n-cut-1)*6*SMALL_TEXT<=CONTENT_W){
+            status[cut]=0;
+            center(d,status,LEFT,STATUS_Y-14,CONTENT_W,SMALL_TEXT);center(d,status+cut+1,LEFT,STATUS_Y+6,CONTENT_W,SMALL_TEXT);
+        } else center(d,status,LEFT,STATUS_Y,CONTENT_W,1);
+    } else center(d,status,LEFT,STATUS_Y-(SMALL_TEXT-1)*4,CONTENT_W,SMALL_TEXT);
     d.setTextWrap(true);
 }
 // Controls screen: one row per game action, then "Reset to defaults".

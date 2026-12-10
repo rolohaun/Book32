@@ -25,5 +25,8 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $pioArgs = @("-m", "platformio", "run", "-e", "metalio_eink4_plus")
 if ($Target) { $pioArgs += @("-t", $Target) }
 if ($Port) { $pioArgs += @("--upload-port", $Port) }
-& $Python @pioArgs
+# Compiler warnings arrive on stderr, which Windows PowerShell 5.1 turns into
+# errors under "Stop"; the build's exit code is what decides.
+$ErrorActionPreference = "Continue"
+& $Python @pioArgs 2>&1 | ForEach-Object { "$_" }
 exit $LASTEXITCODE

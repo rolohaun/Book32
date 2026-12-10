@@ -1,6 +1,6 @@
 #pragma once
 #include "Config.h"
-#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY)
+#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 #include "BaseApp.h"
 #include "InputMgr.h"
 #include "GameFrameTiming.h"
@@ -71,6 +71,12 @@ private:
     uint32_t _gamePeriodUs = GameFrameTiming::PERIOD_US;
     std::atomic<unsigned> _frames{0}, _drawnFrames{0};
     std::atomic<uint32_t> _emulationUs{0}, _packingUs{0}, _overBudgetFrames{0};
+    // Metalio: Game Boy / NES sound to the speaker. The volume is read by the
+    // main loop; the emulator task streams each frame's samples.
+    std::atomic<uint8_t> _audioVolume{0};
+    std::atomic<uint32_t> _audioUs{0}, _audioFrames{0};
+    void streamAudio();
+    void stopAudio();
     unsigned long _lastClean = 0, _lastStats = 0;
     unsigned _updates = 0;
     static void run(void* self);

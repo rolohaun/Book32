@@ -9,7 +9,7 @@ extern "C" {
 unsigned inkArduboyCount(void);
 // "/roms/<Title_with_underscores>.arduboy": a path the game list can show.
 const char* inkArduboyPath(unsigned index);
-#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY)
+#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 int inkArduboyFind(const char* path);  // -1 when no built-in game has it
 #else
 static inline int inkArduboyFind(const char* path) { (void)path; return -1; }  // Inkade boards only

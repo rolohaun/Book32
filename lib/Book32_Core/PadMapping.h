@@ -21,9 +21,10 @@ struct Map {
     uint16_t masks[ACTION_COUNT];
 };
 
-// Each action on the pad button of the same name; Home pauses.
+// Game Boy A on the pad's A and B on its X (where a thumb rests on A while
+// holding B to run); the rest on the button of the same name; Home pauses.
 constexpr Map DEFAULTS = {{
-    HidGamepad::PAD_A, HidGamepad::PAD_B,
+    HidGamepad::PAD_A, HidGamepad::PAD_X,
     HidGamepad::PAD_SELECT, HidGamepad::PAD_START,
     HidGamepad::PAD_RIGHT, HidGamepad::PAD_LEFT, HidGamepad::PAD_UP, HidGamepad::PAD_DOWN,
     HidGamepad::PAD_HOME,
@@ -136,7 +137,12 @@ inline bool restore(Map& map, const uint8_t* in, size_t length) {
         used |= mask;
         loaded.masks[i] = mask;
     }
-    map = loaded;
+    // The defaults before B moved to X (saved untouched): today's defaults.
+    constexpr Map OLD_DEFAULTS = {{
+        HidGamepad::PAD_A, HidGamepad::PAD_B, HidGamepad::PAD_SELECT, HidGamepad::PAD_START,
+        HidGamepad::PAD_RIGHT, HidGamepad::PAD_LEFT, HidGamepad::PAD_UP, HidGamepad::PAD_DOWN, HidGamepad::PAD_HOME,
+    }};
+    map = memcmp(&loaded, &OLD_DEFAULTS, sizeof(Map)) ? loaded : DEFAULTS;
     return true;
 }
 }  // namespace PadMapping

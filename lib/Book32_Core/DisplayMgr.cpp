@@ -6,6 +6,8 @@
 #include <Preferences.h>
 #include <Fonts/FreeSans9pt7b.h>
 #include <Fonts/FreeSans12pt7b.h>
+#include <Fonts/FreeSans18pt7b.h>
+#include "UiScale.h"
 #include <Fonts/FreeSansBold18pt7b.h>
 #include <Fonts/FreeSansBold24pt7b.h>
 
@@ -20,26 +22,30 @@ static void drawCenteredText(Book32Display& display, const char* text, const GFX
     display.print(text);
 }
 
+// Big screens (UiScale.h) get the boot screen scaled up, fonts a size larger.
+static constexpr bool BOOT_BIG = BOOK32_UI_SCALE_PCT > 100;
+
 static void drawBootProgress(Book32Display& display, uint8_t progress, const char* status) {
     int16_t screenW = display.width();
-    const int16_t barW = 320;
-    const int16_t barH = 28;
+    const int16_t barW = Ui::s(320);
+    const int16_t barH = Ui::s(28);
     const int16_t barX = (screenW - barW) / 2;
-    const int16_t barY = 430;
+    const int16_t barY = Ui::y(430);
     const int16_t fillW = ((barW - 8) * progress) / 100;
 
     char percentText[8];
     snprintf(percentText, sizeof(percentText), "%u%%", (unsigned int)progress);
 
-    display.fillRect(barX - 20, barY - 8, barW + 40, 150, GxEPD_WHITE);
+    display.fillRect(barX - 20, barY - 8, barW + 40, Ui::s(150), GxEPD_WHITE);
     display.drawRoundRect(barX, barY, barW, barH, 7, GxEPD_BLACK);
     display.drawRoundRect(barX + 2, barY + 2, barW - 4, barH - 4, 5, GxEPD_BLACK);
     if (fillW > 0) {
         display.fillRoundRect(barX + 4, barY + 4, fillW, barH - 8, 3, GxEPD_BLACK);
     }
 
-    drawCenteredText(display, percentText, &FreeSansBold18pt7b, barY + 76, GxEPD_BLACK);
-    drawCenteredText(display, status, &FreeSans12pt7b, barY + 116, GxEPD_BLACK);
+    drawCenteredText(display, percentText, BOOT_BIG ? &FreeSansBold24pt7b : &FreeSansBold18pt7b, barY + Ui::s(76),
+                     GxEPD_BLACK);
+    drawCenteredText(display, status, BOOT_BIG ? &FreeSans18pt7b : &FreeSans12pt7b, barY + Ui::s(116), GxEPD_BLACK);
 }
 
 // The orientation is mirrored into NVS so the very first boot frame is drawn
@@ -242,12 +248,13 @@ void DisplayMgr::renderBootScreen(uint8_t progress, const char* status) {
         display.setFullWindow();
         _bootScreenActive = true;
     } else {
-        display.setPartialWindow(60, 410, screenW - 120, 180);
+        display.setPartialWindow(60, Ui::y(410), screenW - 120, Ui::s(180));
     }
 
     const int16_t frameInset = 18;
-    const int16_t logoY = 185;
-    const int16_t titleY = 330;
+    const int16_t logoY = Ui::y(185);
+    const int16_t titleY = Ui::y(330);
+    auto S = [](int v) { return int16_t(Ui::s(v)); };
 
     display.firstPage();
     do {
@@ -260,29 +267,33 @@ void DisplayMgr::renderBootScreen(uint8_t progress, const char* status) {
             display.drawFastHLine(54, 64, screenW - 108, GxEPD_BLACK);
             display.drawFastHLine(54, screenH - 64, screenW - 108, GxEPD_BLACK);
 
-            int16_t logoX = (screenW - 116) / 2;
-            display.drawRoundRect(logoX, logoY, 54, 70, 5, GxEPD_BLACK);
-            display.drawRoundRect(logoX + 62, logoY, 54, 70, 5, GxEPD_BLACK);
-            display.fillRect(logoX + 55, logoY + 6, 6, 58, GxEPD_BLACK);
-            display.drawFastHLine(logoX + 10, logoY + 18, 34, GxEPD_BLACK);
-            display.drawFastHLine(logoX + 10, logoY + 32, 34, GxEPD_BLACK);
-            display.drawFastHLine(logoX + 10, logoY + 46, 28, GxEPD_BLACK);
-            display.drawFastHLine(logoX + 72, logoY + 18, 34, GxEPD_BLACK);
-            display.drawFastHLine(logoX + 72, logoY + 32, 34, GxEPD_BLACK);
-            display.drawFastHLine(logoX + 72, logoY + 46, 28, GxEPD_BLACK);
+            // An open book; lines twice as thick when scaled up.
+            const int16_t logoX = (screenW - S(116)) / 2, line = BOOT_BIG ? 2 : 1;
+            for (int16_t i = 0; i < line; ++i) {
+                display.drawRoundRect(logoX + i, logoY + i, S(54) - 2 * i, S(70) - 2 * i, S(5), GxEPD_BLACK);
+                display.drawRoundRect(logoX + S(62) + i, logoY + i, S(54) - 2 * i, S(70) - 2 * i, S(5), GxEPD_BLACK);
+            }
+            display.fillRect(logoX + S(55), logoY + S(6), S(6), S(58), GxEPD_BLACK);
+            for (int16_t row : {18, 32, 46}) {
+                const int16_t w = S(row == 46 ? 28 : 34);
+                display.fillRect(logoX + S(10), logoY + S(row), w, line, GxEPD_BLACK);
+                display.fillRect(logoX + S(72), logoY + S(row), w, line, GxEPD_BLACK);
+            }
 
             drawCenteredText(display, "InkDeck", &FreeSansBold24pt7b, titleY, GxEPD_BLACK);
-            drawCenteredText(display, DEVICE_NAME, &FreeSans12pt7b, titleY + 42, GxEPD_BLACK);
+            drawCenteredText(display, DEVICE_NAME, BOOT_BIG ? &FreeSans18pt7b : &FreeSans12pt7b, titleY + S(42),
+                             GxEPD_BLACK);
 
             char versionText[20];
             snprintf(versionText, sizeof(versionText), "v%s", SYSTEM_VERSION);
-            drawCenteredText(display, versionText, &FreeSans9pt7b, screenH - 96, GxEPD_BLACK);
+            drawCenteredText(display, versionText, BOOT_BIG ? &FreeSans12pt7b : &FreeSans9pt7b, screenH - 96,
+                             GxEPD_BLACK);
         }
 
 #if BOOK32_BOOT_SCREEN_ONCE
         (void)progress;
         (void)status;
-        drawCenteredText(display, "Starting...", &FreeSans12pt7b, 500, GxEPD_BLACK);
+        drawCenteredText(display, "Starting...", &FreeSans12pt7b, Ui::y(500), GxEPD_BLACK);
 #else
         drawBootProgress(display, progress, status);
 #endif
@@ -290,6 +301,9 @@ void DisplayMgr::renderBootScreen(uint8_t progress, const char* status) {
 }
 
 void DisplayMgr::update() {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    display.maintain(BatteryMgr::getInstance().getLastActivityTime());
+#endif
 #if !BOOK32_HAS_TOUCH
     // GxEPD2 only powers the 7.5" panel down after a full refresh; partial
     // updates leave its high-voltage booster on indefinitely, which slowly

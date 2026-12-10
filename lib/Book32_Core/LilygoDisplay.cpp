@@ -11,6 +11,8 @@
 #if BOOK32_HAS_INKBOY
 #include "GameViewport.h"
 #include "NesViewport.h"
+#endif
+#if INKADE_VIDEO_SCAN
 #include "GameVideoSelfTest.h"
 #endif
 #include "StickyGrayImage.h"
@@ -19,6 +21,13 @@
 #endif
 namespace {
 constexpr uint8_t FRONTLIGHT_CHANNEL = 7;
+// Black passes at the end of a full refresh. The Metalio's larger panel left
+// big black areas (Inkade's controls) gray at FastEPD's default of five.
+#if defined(BOARD_METALIO_EINK4_PLUS)
+constexpr uint8_t FULL_PASSES = 7;
+#else
+constexpr uint8_t FULL_PASSES = 5;
+#endif
 constexpr int NATIVE_PITCH_1BPP = LilygoLayout::PANEL_W / 8;
 constexpr size_t NATIVE_BYTES_1BPP = size_t(NATIVE_PITCH_1BPP) * LilygoLayout::PANEL_H;
 #if defined(BOARD_METALIO_EINK4_PLUS)
@@ -32,7 +41,14 @@ constexpr uint32_t FRONTLIGHT_MAX_DUTY = 1023 / 10;
 
 #if defined(BOARD_METALIO_EINK4_PLUS)
 void LilygoDisplay::init(uint32_t, bool, uint16_t, bool) {
+#if INKADE_VIDEO_SCAN
+    // Same hardware-free checks as the LILYGO (scratch buffers only).
+    _videoAvailable = gameVideoSelfTest();
+    Serial.printf("Game video self-test (GB 3x, NES 2x, pulses, clipping, queued DMA, frame timing): %s\n",
+                  _videoAvailable ? "PASS" : "FAIL");
+#else
     _videoAvailable = false;
+#endif
     for (int pin : {PIN_FRONTLIGHT_COOL, PIN_FRONTLIGHT_WARM}) {
         gpio_hold_dis(gpio_num_t(pin));
         ledcAttach(pin, FRONTLIGHT_HZ, FRONTLIGHT_BITS);
@@ -44,6 +60,7 @@ void LilygoDisplay::init(uint32_t, bool, uint16_t, bool) {
         return;
     }
     _ready = _panel.initPanel(BB_PANEL_METALIO_PLUS) == BBEP_SUCCESS;
+    _panel.setPasses(4, FULL_PASSES);
     if (!_ready) Serial.println("Metalio panel init failed; display disabled");
     if (_ready) _ready = _panel.setMode(BB_MODE_1BPP) == BBEP_SUCCESS;
     setGrayPulses(StickyGrayImage::LILYGO_BLACKS, StickyGrayImage::LILYGO_WHITES);
@@ -198,7 +215,7 @@ bool LilygoDisplay::liveBegin() {
     if (_live) return true;
     if (!_ready || _gaming || !_panel.currentBuffer()) return false;
     stopVideo();
-    _panel.setPasses(LIVE_PASSES);
+    _panel.setPasses(LIVE_PASSES, FULL_PASSES);
     _live = _liveBase = true;
     return true;
 }
@@ -222,7 +239,7 @@ bool LilygoDisplay::liveFrame(const uint8_t* frame) {
 
 void LilygoDisplay::liveEnd() {
     if (!_live) return;
-    _panel.setPasses(4);
+    _panel.setPasses(4, FULL_PASSES);
     _live = false;
     _forceFull = false;  // The reference is the last live frame (1-bit)
 }
@@ -254,7 +271,7 @@ void LilygoDisplay::setGameMode(bool active) {
     } else {
         // Permanent profile: Contrast's six pulses, without the experimental
         // settled boost or scan tail. App entry performs a clean/history reset.
-#if BOOK32_HAS_INKBOY
+#if INKADE_VIDEO_SCAN
         _panel.setVideoPulses(6, false);
         _panel.setVideoScanTail(false);
 #endif
@@ -264,8 +281,30 @@ void LilygoDisplay::setGameMode(bool active) {
 #endif
     // Start with normal-strength drive. One pass can leave changed pixels gray
     // even though the differential driver has marked them as fully updated.
-    _panel.setPasses(4); // Normal UI and internal low-memory fallback.
+    _panel.setPasses(4, FULL_PASSES); // Normal UI and internal low-memory fallback.
     if (!active && _ready) _panel.einkPower(0);
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // After a game the panel's charge settles for a while and shows as a dark
+    // bleed; cleaning straight away doesn't help, one full refresh once it has
+    // settled does (as entering the eReader showed). maintain() does it.
+    if (!active && _videoMs >= 3000) _settleCleanAt = millis() + SETTLE_CLEAN_MS;
+    if (active) _settleCleanAt = 0;
+    _videoMs = 0;
+#endif
+}
+
+void LilygoDisplay::maintain(uint32_t lastActivityMs) {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    if (!_settleCleanAt || _gaming || _live || !_ready) return;
+    const uint32_t now = millis();
+    if (int32_t(now - _settleCleanAt) < 0 || now - lastActivityMs < 3000) return;  // wait for a quiet moment
+    _settleCleanAt = 0;
+    const uint32_t started = millis();
+    refresh(false);
+    Serial.printf("LilygoDisplay: settle refresh after the game, %lu ms\n", (unsigned long)(millis() - started));
+#else
+    (void)lastActivityMs;
+#endif
 }
 
 void LilygoDisplay::hibernate() {
@@ -293,9 +332,12 @@ void LilygoDisplay::setFrontlight(bool on) {
     // PWM is independent of panel refresh and does not disturb game video.
     _frontlightOn = on;
 #if defined(BOARD_METALIO_EINK4_PLUS)
+    // The vendor's mix: each string runs at full share up to the middle of
+    // the warmth range and fades out towards the other end.
     const uint32_t duty = on ? (_brightness * FRONTLIGHT_MAX_DUTY + 50) / 100 : 0;
-    ledcWrite(PIN_FRONTLIGHT_COOL, duty);
-    ledcWrite(PIN_FRONTLIGHT_WARM, duty);
+    const uint32_t coolShare = min(100, 2 * (100 - _warmth)), warmShare = min(100, 2 * _warmth);
+    ledcWrite(PIN_FRONTLIGHT_COOL, (duty * coolShare + 50) / 100);
+    ledcWrite(PIN_FRONTLIGHT_WARM, (duty * warmShare + 50) / 100);
 #else
     ledcWrite(FRONTLIGHT_CHANNEL, on ? (_brightness * 255 + 50) / 100 : 0);
 #endif
@@ -306,10 +348,16 @@ void LilygoDisplay::setBrightness(uint8_t percent) {
     setFrontlight(_frontlightOn);
 }
 
+void LilygoDisplay::setWarmth(uint8_t percent) {
+    _warmth = min<uint8_t>(percent, 100);
+    setFrontlight(_frontlightOn);
+}
+
 void LilygoDisplay::stopVideo() {
-#if BOOK32_HAS_INKBOY
+#if INKADE_VIDEO_SCAN
     if (_videoRunning && _ready) checkResult(_panel.videoNeutral());
 #endif
+    if (_videoRunning) _videoMs += millis() - _videoStartedAt;
     _videoRunning = false;
     _videoReset = true;
 }
@@ -327,7 +375,9 @@ bool LilygoDisplay::refreshGame(bool clean, bool smooth) {
     return false;
 #else
     if (!_ready || !_gaming || !_gameImage || !getBuffer() || !_panel.currentBuffer()) return false;
-    if (smooth && !_videoAvailable) return false;
+    // Without the fast video scan (or after its self-test failed) AppPaperboy
+    // shows frames as partial updates of the game window (smooth = false).
+    if (smooth && (!INKADE_VIDEO_SCAN || !_videoAvailable)) return false;
     const uint8_t rotation = getRotation();
     if (rotation != 1 && rotation != 3) return false;
     const int rowRepeat = _nesGame ? 2 : 3;
@@ -346,8 +396,14 @@ bool LilygoDisplay::refreshGame(bool clean, bool smooth) {
                 [](size_t bytes){return (uint8_t*)ps_malloc(bytes);},
                 [](uint8_t* bank){free(bank);});
         }
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        // PSRAM here: Wi-Fi, Bluetooth, sound and the SD card's DMA need the
+        // internal RAM, and the S31 builds the scan with time to spare.
+        if (!_nesGame) _videoHistory = (uint8_t*)ps_malloc(stateBytes);
+#else
         if (!_nesGame)
             _videoHistory = (uint8_t*)heap_caps_malloc(stateBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#endif
         if (!_videoHistory && !_nesHistoryBanks[0]) _videoHistory = (uint8_t*)ps_malloc(stateBytes);
         if (!_videoHistory && !_nesHistoryBanks[0]) return false; // App falls back to the known four-pass mode.
         if (_nesGame) {
@@ -375,13 +431,31 @@ bool LilygoDisplay::refreshGame(bool clean, bool smooth) {
         if (!_ready) return false;
         _videoReset = true;
     }
+#if INKADE_VIDEO_SCAN
     if (smooth) {
         // Stop safely before arbitrary app code can run after a failed scan.
+        if (!_videoRunning) _videoStartedAt = millis();
         _videoRunning = true;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        const int result = _panel.videoScan(rect, _gameImage, _videoHistory, _videoReset, rowRepeat, rotation==3,
+                                            _nesHistoryBanks[0] ? _nesHistoryBanks : nullptr,NesViewport::HISTORY_BANK_ROWS);
+        if (result == BBEP_ERROR_BAD_PARAMETER) {
+            // Rejected before the panel was touched (power and rows unchanged):
+            // keep the display and let the app fall back to partial updates.
+            Serial.println("Metalio video scan rejected its parameters; using partial updates");
+            _videoRunning = false;
+            _videoAvailable = false;
+            return false;
+        }
+        checkResult(result);  // Transport faults were already powered down (fail closed).
+#else
         checkResult(_panel.videoScan(rect, _gameImage, _videoHistory, _videoReset, rowRepeat, rotation==3,
                                     _nesHistoryBanks[0] ? _nesHistoryBanks : nullptr,NesViewport::HISTORY_BANK_ROWS));
+#endif
         _videoReset = false;
-    } else if (!clean) {
+    } else
+#endif
+    if (!clean) {
         checkResult(_panel.partialUpdate(true, rect.y, rect.y + rect.h - 1));
     }
     return _ready;

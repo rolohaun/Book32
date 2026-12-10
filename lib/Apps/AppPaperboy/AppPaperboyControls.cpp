@@ -1,7 +1,7 @@
 // Inkade's Controls screen: which gamepad buttons press each game button.
 // The mapping lives in NVS, so it needs no card and survives updates.
 #include "AppPaperboy.h"
-#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY)
+#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 #include <Preferences.h>
 #include "DisplayMgr.h"
 #include "GamepadMgr.h"

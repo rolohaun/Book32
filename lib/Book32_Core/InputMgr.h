@@ -1,9 +1,11 @@
 #pragma once
 
+#include <atomic>
 #include <Arduino.h>
 #include <OneButton.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/queue.h>
 #include <functional>
 #include "Config.h"
 #if BOOK32_PARALLEL_EPD
@@ -49,6 +51,15 @@ public:
     void clearCallback() { callback = nullptr; }
     void setTouchCallback(TouchCallback cb) { touchCallback = cb; }
     void clearTouchCallback() { touchCallback = nullptr; }
+    // A new screen is up: drop input made while it was coming up, which was
+    // aimed at the screen before (taps would land on the wrong thing).
+    void dropInputBefore(unsigned long now);
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // The expander keys held right now (MetalioBoard pin bits), for games.
+    uint16_t metalioHeldKeys() const { return _keysHeldNow.load(); }
+    // While a game runs, volume up/down are its A and B, not their actions.
+    void setGameKeys(bool on) { _gameKeys = on; }
+#endif
 
 private:
     InputMgr();
@@ -62,6 +73,10 @@ private:
     OneButton btnHome;
 #endif
 #if BOOK32_HAS_TOUCH
+#if BOOK32_HAS_MULTITOUCH
+    void touchPoints(const uint16_t* nx, const uint16_t* ny, uint8_t count, bool homePressed, unsigned long at);
+#endif
+    void touchState(bool touching, uint16_t nativeX, uint16_t nativeY, unsigned long at);
     StickyTouch touch;
     bool _touchDown = false;
     bool _touchMoved = false;
@@ -89,9 +104,28 @@ private:
     uint32_t _frontlightPolledAt = 0;
 #if defined(BOARD_METALIO_EINK4_PLUS)
     uint16_t _metalioKeysHeld = 0xFFFF;  // first poll: keys held since power-on are not presses
+    // Touch and key samples from the touch task, for the loop.
+    struct TouchFrame { unsigned long at; uint16_t x[2], y[2]; uint8_t count; bool home; uint8_t bezel; };
+    static constexpr int TOUCH_QUEUE_LENGTH = 64;
+    QueueHandle_t _touchFrames = nullptr;
+    TaskHandle_t _touchTask = nullptr;
+    volatile bool _touchTaskRun = false;
+    std::atomic<uint16_t> _keyPresses{0};
+    std::atomic<uint16_t> _keysHeldNow{0};
+    volatile bool _gameKeys = false;
+    // Fingers as the touch task last read them (native), for games: the loop
+    // can be held for a whole refresh. A press is kept until a game has seen it.
+    mutable portMUX_TYPE _liveMux = portMUX_INITIALIZER_UNLOCKED;
+    uint16_t _liveX[2] = {}, _liveY[2] = {}, _pressX = 0, _pressY = 0;
+    uint8_t _liveCount = 0;
+    mutable bool _pressPending = false;
+    static void touchTaskMain(void* arg);
 #endif
     void pollFrontlightButton();
     void mappedButton(bool front);
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    void metalioKey(int key);  // a MetalioControls::Key, as its saved action
+#endif
 #endif
     InputCallback callback;
     TouchCallback touchCallback;
@@ -107,6 +141,7 @@ private:
     static const uint8_t QUEUE_SIZE = 8;
     volatile uint8_t _queueHead = 0;
     volatile uint8_t _queueTail = 0;
+    volatile unsigned long _touchCutoff = 0;
     InputEvent _queue[QUEUE_SIZE];
     portMUX_TYPE _queueMux = portMUX_INITIALIZER_UNLOCKED;
 

@@ -2,6 +2,7 @@ let romUploadsSupported = false;
 let pageBooksSupported = false;
 let pageTarget = { width: 960, height: 1600 };
 let lilygoControlsSupported = false;
+let metalioControlsSupported = false;
 let romMaxBytes = 0;
 let romUploading = false;
 let romDeleting = false;
@@ -41,7 +42,73 @@ function showTab(tabId) {
         getApps();
         getShelfName();
         getLilygoControls();
+        getMetalioControls();
     }
+}
+
+// === Metalio: light, touch feedback and seven keys ===
+function showMetalioWarmth() {
+    const w = Number(document.getElementById('metalio-warmth').value);
+    document.getElementById('metalio-warmth-label').textContent =
+        w <= 20 ? `Cool (${w}%)` : w >= 80 ? `Warm (${w}%)` : w === 50 ? 'Neutral (50%)' : `${w < 50 ? 'Cooler' : 'Warmer'} (${w}%)`;
+}
+async function getMetalioControls() {
+    if (!metalioControlsSupported) return;
+    const status = document.getElementById('metalio-settings-status');
+    try {
+        const response = await fetch('/api/settings/metalio');
+        if (!response.ok) throw new Error('load');
+        const data = await response.json();
+        const set = (id, value) => { document.getElementById(id).value = value; };
+        set('metalio-brightness', data.brightness);
+        document.getElementById('metalio-brightness-label').textContent = `${data.brightness}%`;
+        set('metalio-warmth', data.warmth); showMetalioWarmth();
+        set('metalio-volume', data.volume);
+        document.getElementById('metalio-volume-label').textContent = data.volume ? `${data.volume}%` : 'Off';
+        document.getElementById('metalio-vibrate').checked = data.vibrate === true;
+        const list = document.getElementById('metalio-keys');
+        list.replaceChildren();
+        data.keyNames.forEach((name, key) => {
+            const label = document.createElement('label');
+            label.className = 'text-field';
+            const title = document.createElement('span');
+            title.textContent = name;
+            const select = document.createElement('select');
+            select.dataset.key = String(key);
+            data.actions.forEach((actionName, action) => {
+                const option = document.createElement('option');
+                option.value = String(action);
+                option.textContent = actionName;
+                select.appendChild(option);
+            });
+            select.value = String(data.keys[key]);
+            label.append(title, select);
+            list.appendChild(label);
+        });
+    } catch (_) { status.textContent = 'Could not load light, sound and button settings.'; }
+}
+async function saveMetalioControls() {
+    if (!metalioControlsSupported) return;
+    const status = document.getElementById('metalio-settings-status');
+    const button = document.getElementById('metalio-settings-save');
+    const keys = [...document.querySelectorAll('#metalio-keys select')].map((s) => Number(s.value));
+    button.disabled = true; status.textContent = 'Saving…';
+    try {
+        const response = await fetch('/api/settings/metalio', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                brightness: Number(document.getElementById('metalio-brightness').value),
+                warmth: Number(document.getElementById('metalio-warmth').value),
+                volume: Number(document.getElementById('metalio-volume').value),
+                vibrate: document.getElementById('metalio-vibrate').checked,
+                keys,
+            })
+        });
+        const data = await response.json();
+        if (!response.ok || data.status !== 'ok') throw new Error('save');
+        status.textContent = 'Saved. Brightness and warmth apply when the light is on.';
+    } catch (_) { status.textContent = 'Could not save. Check the connection and try again.'; }
+    finally { button.disabled = false; }
 }
 
 async function getLilygoControls() {
@@ -147,7 +214,8 @@ function getSoundSettings() {
         .then(response => response.json())
         .then(data => {
             const card = document.getElementById('sound-settings-card');
-            if (card) card.classList.toggle('hidden', data.supported === false);
+            // The Metalio sets its touch sound volume in its own card.
+            if (card) card.classList.toggle('hidden', data.supported === false || metalioControlsSupported);
             if (data.enabled !== undefined) {
                 setRadioValue('sound-enabled', String(data.enabled));
             }
@@ -205,8 +273,14 @@ async function fetchStatus() {
         if (data.lilygoControls === true) document.querySelectorAll('.lilygo-gray-only').forEach((el) => el.classList.remove('hidden'));
         const newlySupported = !lilygoControlsSupported && data.lilygoControls === true;
         lilygoControlsSupported = data.lilygoControls === true;
-        document.getElementById('lilygo-settings-card').classList.toggle('hidden', !lilygoControlsSupported);
-        if (newlySupported) getLilygoControls();
+        const newlyMetalio = !metalioControlsSupported && data.metalioControls === true;
+        metalioControlsSupported = data.metalioControls === true;
+        // The Metalio has its own light and button card instead of the LILYGO's.
+        document.getElementById('lilygo-settings-card').classList.toggle('hidden', !lilygoControlsSupported || metalioControlsSupported);
+        document.getElementById('metalio-settings-card').classList.toggle('hidden', !metalioControlsSupported);
+        if (metalioControlsSupported) document.getElementById('sound-settings-card')?.classList.add('hidden');
+        if (newlySupported && !metalioControlsSupported) getLilygoControls();
+        if (newlyMetalio) getMetalioControls();
         romMaxBytes = Number(data.romMaxBytes) || 0;
         document.getElementById('games-nav').classList.toggle('hidden', !romUploadsSupported);
         // Tabs for apps that are not installed.

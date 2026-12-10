@@ -72,7 +72,12 @@ inline void pack(uint8_t* packed, const uint8_t* shades, uint8_t rotation) {
 #else
 namespace GameViewport {
 constexpr int SOURCE_W = 160, SOURCE_H = 144, SCALE = 3;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+// 668 x 1200 portrait canvas: the 480 x 432 window centered across, near the top.
+constexpr int X = 94, Y = 88, W = SOURCE_W * SCALE, H = SOURCE_H * SCALE;
+#else
 constexpr int X = 22, Y = 72, W = SOURCE_W * SCALE, H = SOURCE_H * SCALE;
+#endif
 constexpr int PANEL_W = LilygoLayout::CANVAS_W, PANEL_H = LilygoLayout::CANVAS_H, PITCH = PANEL_W / 8;
 constexpr int ROW_BYTES = H / 8;
 constexpr int PACKED_BYTES = SOURCE_W * ROW_BYTES;
@@ -81,10 +86,14 @@ constexpr int nativeY(uint8_t rotation) { return rotation == 3 ? PANEL_H - X - W
 // 3x3 cells: 0, 1, 2 or 3 black horizontal stripes, preserving four shades
 // without checkerboard interpolation. Peanut-GB shade 0 is white, 3 is black.
 constexpr bool blackStripe(uint8_t shade, unsigned stripe) { return stripe < (shade & 3); }
+#if defined(BOARD_METALIO_EINK4_PLUS)
+static_assert(W == 480 && H == 432 && Y + H <= 560, "portrait layout");
+#else
 static_assert(W == 480 && H == 432 && Y + H <= 510, "portrait layout");
+#endif
 static_assert((nativeX(1) & 7) == 0 && (nativeX(3) & 7) == 0 && (H & 7) == 0,
               "native viewport must be byte aligned for exact clipping");
-static_assert(nativeY(1) == 22 && nativeY(3) == 22, "centered both orientations");
+static_assert(nativeY(1) == X && nativeY(3) == X, "centered both orientations");
 static_assert(!blackStripe(0,0) && blackStripe(1,0) && !blackStripe(1,1) &&
               blackStripe(2,1) && !blackStripe(2,2) && blackStripe(3,2), "four gray levels");
 

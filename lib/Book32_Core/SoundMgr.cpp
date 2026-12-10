@@ -3,6 +3,10 @@
 #include "Book32FS.h"
 #include "Config.h"
 #include <ArduinoJson.h>
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#include "MetalioControls.h"
+#include "MetalioAudio.h"
+#endif
 
 namespace {
 constexpr uint8_t BUZZER_CHANNEL = 7;
@@ -17,11 +21,15 @@ SoundMgr& SoundMgr::getInstance() {
 }
 
 bool SoundMgr::isSupported() const {
-    return BOOK32_HAS_BUZZER != 0;
+    return BOOK32_HAS_BUZZER != 0 || BOOK32_HAS_SPEAKER != 0;
 }
 
 void SoundMgr::init() {
-#if BOOK32_HAS_BUZZER
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Volume and vibration live in MetalioControls; "enabled" is volume > 0.
+    MetalioControls::instance().init();
+    _enabled = MetalioControls::instance().settings().volume > 0;
+#elif BOOK32_HAS_BUZZER
     _enabled = true;
     if (EbookFS.exists(SOUND_CONFIG_PATH)) {
         File file = EbookFS.open(SOUND_CONFIG_PATH, "r");
@@ -44,7 +52,10 @@ void SoundMgr::init() {
 }
 
 void SoundMgr::beep() {
-#if BOOK32_HAS_BUZZER
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // A click on the speaker and/or a buzz, as Light & buttons sets them.
+    MetalioControls::instance().feedback();
+#elif BOOK32_HAS_BUZZER
     if (!_initialized || !_enabled) return;
     ledcWriteTone(BUZZER_CHANNEL, BEEP_FREQUENCY_HZ);
     delay(BEEP_DURATION_MS);
@@ -53,7 +64,16 @@ void SoundMgr::beep() {
 }
 
 void SoundMgr::tone(unsigned hz) {
-#if BOOK32_HAS_BUZZER
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Game tones on the speaker, at the touch-sound volume (0 = silent).
+    auto& controls = MetalioControls::instance();
+    const uint8_t volume = controls.settings().volume;
+    if (!volume) hz = 0;
+    if (hz) controls.holdAmplifier();
+    if (hz == _tone) return;
+    _tone = hz;
+    MetalioAudio::tone(hz, volume);
+#elif BOOK32_HAS_BUZZER
     if (!_initialized || hz == _tone) return;
     _tone = hz;
     ledcWriteTone(BUZZER_CHANNEL, hz);
@@ -64,6 +84,15 @@ void SoundMgr::tone(unsigned hz) {
 
 void SoundMgr::setEnabled(bool enabled, bool persist) {
     _enabled = isSupported() && enabled;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    auto& controls = MetalioControls::instance();
+    auto s = controls.settings();
+    if (enabled != (s.volume > 0)) {
+        s.volume = enabled ? 60 : 0;
+        if (persist) controls.save(s);
+    }
+    return;
+#endif
     if (persist) save();
 }
 

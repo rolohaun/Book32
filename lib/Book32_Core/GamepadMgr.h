@@ -9,7 +9,7 @@
 #include "HidGamepad.h"
 
 // Bluetooth LE gamepads (HID over GATT) on every InkDeck board. The ESP32-S3
-// has Bluetooth LE only, so a pad must offer a BLE mode (Classic-only pads,
+// and S31 have Bluetooth LE only, so a pad must offer a BLE mode (Classic-only pads,
 // such as many in "Switch" or older Android modes, cannot connect).
 //
 // The radio starts only when a pad is saved or a scan is requested. A saved
@@ -26,6 +26,18 @@ public:
     void begin();
     // Stops the radio before deep sleep.
     void shutdown();
+    // WiFi.mode() for every Wi-Fi start after boot. On the Metalio, internal
+    // RAM fits Wi-Fi and Bluetooth only when Wi-Fi starts first (as at boot):
+    // when Wi-Fi is off and Bluetooth on, it stops Bluetooth, starts Wi-Fi,
+    // then starts Bluetooth again (a saved pad reconnects in a few seconds).
+    static bool wifiMode(uint8_t mode);
+    // Turns Wi-Fi off for a book or game. On the Metalio it only disconnects
+    // and keeps the driver loaded ("parked"): starting it again later can fail
+    // for lack of internal RAM once Bluetooth runs, and pausing Bluetooth to
+    // make room drops the gamepad. Elsewhere it powers Wi-Fi fully down.
+    static void wifiOff();
+    // Wi-Fi is parked: counts as off (the wake code restarts it as from off).
+    static bool wifiParked();
 
     void scan(uint32_t seconds = 8);
     std::vector<Found> found();
@@ -67,6 +79,8 @@ public:
 
     // Called by the BLE callbacks.
     void onReport(uint8_t reportId, const uint8_t* data, size_t length);
+    // A notification from the input report characteristic `handle`.
+    void onNotify(uint16_t handle, const uint8_t* data, size_t length);
     void onFound(const Found& device);
     void onDisconnected();
 
@@ -75,6 +89,23 @@ private:
     static void taskEntry(void* self);
     void task();
     bool startRadio();
+    // Shared steps of connectSaved(): the saved pad, the report map, the
+    // input report slots and the final state.
+    bool loadSaved(String& address, uint8_t& type);
+    void parseReportMap(const uint8_t* data, size_t length);
+    void clearSlots() { _slotCount = 0; }
+    void addSlot(uint16_t handle, uint8_t reportId);
+    bool finishConnect(int subscribed);
+
+    // Bluetooth stack layer. GamepadBleNimBLE.cpp implements it with
+    // NimBLE-Arduino 1.4 (ESP32-S3 boards), GamepadBleCore.cpp with the
+    // Arduino core's BLE library (Metalio, ESP32-S31).
+    bool radioBegin();
+    void radioEnd();
+    void radioScan(uint32_t seconds);  // blocking
+    bool radioConnected();
+    void radioDisconnect();
+    void radioDeleteBond(const String& address);
     bool connectSaved();
 
     std::atomic<State> _state{OFF};
@@ -94,6 +125,10 @@ private:
     SemaphoreHandle_t _lock = nullptr;
     std::vector<Found> _found;
     HidGamepad::Descriptor _descriptor;
+    // Input report characteristic handle -> report ID (from its Report Reference).
+    struct ReportSlot { uint16_t handle; uint8_t id; };
+    ReportSlot _slots[8] = {};
+    int _slotCount = 0;
     bool _reportLogged = false;
     uint16_t _padByReport[256] = {};
     uint32_t _rawByReport[256] = {};

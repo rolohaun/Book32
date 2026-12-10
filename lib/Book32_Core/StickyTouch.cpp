@@ -15,6 +15,7 @@
 namespace {
 constexpr uint8_t FT6336_ADDRESS = 0x38;
 constexpr uint16_t RAW_W = PANEL_HEIGHT, RAW_H = PANEL_WIDTH;  // 684 x 1216
+constexpr uint16_t BEZEL_GUARD = 100;  // native rows above the keys
 uint8_t bezelKeyAt(uint16_t rawX) { return rawX < 150 ? 1 : rawX < 250 ? 2 : 3; }  // home, prev, next
 }
 
@@ -38,6 +39,16 @@ bool StickyTouch::begin() {
     if (_address) writeRegister(0xA4, 0);  // polling mode, as the vendor firmware
     if (_address) Serial.println("Metalio touch: FT6336U ready at 0x38");
     else Serial.println("Metalio touch: FT6336U not found");
+    if (_address) {
+        // Diagnostics: the configuration registers (0x80-0x8F, 0xA0-0xAF).
+        uint8_t cfg[16];
+        for (uint8_t base : {0x80, 0xA0}) {
+            if (!readRegister(base, cfg, 16)) continue;
+            Serial.printf("Metalio touch regs %02X:", base);
+            for (uint8_t v : cfg) Serial.printf(" %02X", v);
+            Serial.println();
+        }
+    }
     return _address != 0;
 }
 
@@ -81,6 +92,17 @@ bool StickyTouch::readPoints(uint16_t* x, uint16_t* y, uint8_t& count, bool& hom
     if (!readRegister(0x02, frame, sizeof(frame))) return false;
     const uint8_t reported = frame[0] & 0x0F;
     if (reported > 2) return false;  // not a valid frame
+    // Diagnostics: registers 0x00-0x0E whenever the count or gesture changes.
+    static uint8_t lastReported = 0xFF, lastGesture = 0xFF;
+    uint8_t head[2] = {};
+    readRegister(0x00, head, 2);  // device mode, gesture id
+    if (reported != lastReported || head[1] != lastGesture) {
+        Serial.printf("Touch chip: mode %02X gesture %02X | %02X | P1 %02X %02X %02X %02X %02X %02X | P2 %02X %02X %02X %02X %02X %02X\n",
+                      head[0], head[1], frame[0], frame[1], frame[2], frame[3], frame[4], frame[5], frame[6],
+                      frame[7], frame[8], frame[9], frame[10], frame[11], frame[12]);
+        lastReported = reported;
+        lastGesture = head[1];
+    }
     uint8_t key = 0;
     for (uint8_t i = 0; i < reported; ++i) {
         const uint8_t* p = frame + 1 + i * 6;
@@ -101,9 +123,18 @@ bool StickyTouch::readPoints(uint16_t* x, uint16_t* y, uint8_t& count, bool& hom
         if (key == 1) homePressed = true;
         else _bezelPending = key;
     }
+    if (key != _bezelKey) Serial.printf("Touch: bezel key %u %s\n", key ? key : _bezelKey, key ? "held" : "released");
     _bezelKey = key;
     _homeKeyDown = key == 1;
-    if (key) count = 0;
+    if (key) {
+        // A thumb resting on the keys below the glass must not deaden the
+        // whole screen: drop only touches near the bottom edge, which may be
+        // the same finger sliding off the keys.
+        uint8_t kept = 0;
+        for (uint8_t i = 0; i < count; ++i)
+            if (x[i] < RAW_H - BEZEL_GUARD) { x[kept] = x[i]; y[kept] = y[i]; ++kept; }
+        count = kept;
+    }
     return true;
 }
 

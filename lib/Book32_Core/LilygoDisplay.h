@@ -12,14 +12,21 @@ public:
     LilygoDisplay() : GFXcanvas1(LilygoLayout::CANVAS_W, LilygoLayout::CANVAS_H) {}
     void init(uint32_t = 115200, bool = true, uint16_t = 10, bool = false);
     void setFullWindow() { _partial = false; }
+    // The panel's calibrated VCOM (mV, negative), from the next power-up.
+    void setVcom(int mv) { _panel.setVCOM(mv); }
+    int vcom() const { return _panel.getVCOM(); }
     void setPartialWindow(int16_t, int16_t, int16_t, int16_t) { _partial = true; }
     void firstPage() {}
     bool nextPage() { refresh(_partial); return false; }
     void refresh(bool partial = false);
+    // From the main loop: one full refresh a while after a game (Metalio).
+    void maintain(uint32_t lastActivityMs);
     void clearScreen(uint8_t value = 0xff);
     void hibernate();
     void setFrontlight(bool on);
     void setBrightness(uint8_t percent);
+    // Metalio: 0 = cool LEDs only .. 50 = both at full share .. 100 = warm only.
+    void setWarmth(uint8_t percent);
     bool frontlightOn() const { return _frontlightOn; }
     void setGameMode(bool active);
     void setNesGame(bool nes) { if(_nesGame!=nes) { setGameMode(false); _nesGame=nes; } }
@@ -51,6 +58,7 @@ private:
     bool _ready = false, _partial = false, _gaming = false;
     bool _frontlightOn = false;
     uint8_t _brightness = 100;
+    uint8_t _warmth = 50;
     uint8_t* _videoHistory = nullptr;
     uint8_t* _nesHistoryBanks[NesHistoryMemory::BANKS] = {};
     const uint8_t* _gameImage = nullptr;
@@ -58,6 +66,11 @@ private:
     bool _videoAvailable = false;
     bool _nesGame = false;
     bool _forceFull = false;  // the panel buffers hold a 4-bit image
+    // Game video time since the last deep clean (ms): long scanning leaves
+    // charge in the panel that a normal full refresh doesn't clear.
+    uint32_t _videoMs = 0, _videoStartedAt = 0;
+    uint32_t _settleCleanAt = 0;
+    static constexpr uint32_t SETTLE_CLEAN_MS = 20000;
     bool _live = false, _liveBase = false;
     void copyCanvas(const uint8_t* canvas);
     void stopVideo();

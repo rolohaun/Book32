@@ -9,13 +9,13 @@ using namespace HidGamepad;
 using namespace PadMapping;
 
 int main() {
-    // Defaults: each action on the button of the same name, Home pauses.
+    // Defaults: B on X, the rest on the button of the same name, Home pauses.
     Map map = DEFAULTS;
-    assert(gameButtons(map, PAD_A) == 1 && gameButtons(map, PAD_B) == 2);
+    assert(gameButtons(map, PAD_A) == 1 && gameButtons(map, PAD_X) == 2);
     assert(gameButtons(map, PAD_SELECT) == 4 && gameButtons(map, PAD_START) == 8);
     assert(gameButtons(map, PAD_RIGHT | PAD_UP) == (0x10 | 0x40));
     assert(gameButtons(map, PAD_LEFT | PAD_DOWN) == (0x20 | 0x80));
-    assert(gameButtons(map, PAD_X | PAD_Y | PAD_L | PAD_R | PAD_L2 | PAD_R2 | PAD_HOME) == 0);
+    assert(gameButtons(map, PAD_B | PAD_Y | PAD_L | PAD_R | PAD_L2 | PAD_R2 | PAD_HOME) == 0);
     assert(pauses(map, PAD_HOME) && !pauses(map, PAD_START) && pauses(map, PAD_SELECT | PAD_START));
     assert(isDefault(map));
 
@@ -23,11 +23,10 @@ int main() {
     assert(assign(map, GAME_A, PAD_R2) == -1);
     assert(map.masks[GAME_A] == PAD_R2 && gameButtons(map, PAD_R2) == 1 && gameButtons(map, PAD_A) == 0);
 
-    // A button already in use swaps: B takes X, and nothing else changes.
-    assign(map, GAME_A, PAD_X);
-    assert(assign(map, GAME_B, PAD_X) == GAME_A);
-    assert(map.masks[GAME_B] == PAD_X && map.masks[GAME_A] == PAD_B);
-    assert(gameButtons(map, PAD_X) == 2 && gameButtons(map, PAD_B) == 1);
+    // A button already in use swaps: A takes X from B, B gets R2.
+    assert(assign(map, GAME_A, PAD_X) == GAME_B);
+    assert(map.masks[GAME_A] == PAD_X && map.masks[GAME_B] == PAD_R2);
+    assert(gameButtons(map, PAD_X) == 1 && gameButtons(map, PAD_R2) == 2);
 
     // Swapping with the pause button keeps a pause button.
     map = DEFAULTS;
@@ -67,6 +66,16 @@ int main() {
     describe(PAD_A | PAD_B | PAD_X, tiny, sizeof(tiny));
     assert(!strcmp(tiny, "A, B"));  // stops at a whole name
     assert(!strcmp(actionName(PAUSE), "Pause menu") && !strcmp(actionName(99), ""));
+
+    // A saved copy of the old defaults (B on B) loads as today's (B on X).
+    {
+        Map old = DEFAULTS;
+        old.masks[GAME_B] = PAD_B;
+        uint8_t saved[STORED_BYTES];
+        store(old, saved);
+        Map loadedOld;
+        assert(restore(loadedOld, saved, sizeof(saved)) && isDefault(loadedOld));
+    }
 
     // Storage round trip; malformed, shared or old (version 1) records are refused.
     map = DEFAULTS;

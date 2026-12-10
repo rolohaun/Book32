@@ -122,8 +122,10 @@
 #define BOOK32_HAS_TOUCH 1
 #define BOOK32_HAS_SD 1
 #define BOOK32_HAS_BUZZER 0
+// Gamepads use the Arduino core's BLE library (NimBLE backend): NimBLE-Arduino
+// 1.4 has no ESP32-S31 support. See GamepadBleCore.cpp.
 #ifndef BOOK32_HAS_GAMEPAD
-#define BOOK32_HAS_GAMEPAD 0  // NimBLE 1.4 has no ESP32-S31 support
+#define BOOK32_HAS_GAMEPAD 1
 #endif
 #define OTA_FIRMWARE_ASSET "inkdeck-metalio-firmware.bin"
 #define OTA_FILESYSTEM_ASSET "inkdeck-metalio-littlefs.bin"
@@ -196,13 +198,14 @@
 #define OTA_FILESYSTEM_ASSET "littlefs.bin"
 #endif
 
-// Bluetooth LE gamepads (NimBLE). Boards without a supported BLE stack set 0.
+// Bluetooth LE gamepads (NimBLE-Arduino; the core's BLE library on the
+// Metalio). Boards without a supported BLE stack set 0.
 #ifndef BOOK32_HAS_GAMEPAD
 #define BOOK32_HAS_GAMEPAD 1
 #endif
 
-// Inkade (Game Boy / NES) runs on the touch boards with fast video drivers.
-#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY)
+// Inkade (Game Boy / NES) runs on the touch boards.
+#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 #define BOOK32_HAS_INKBOY 1
 #else
 #define BOOK32_HAS_INKBOY 0
@@ -237,6 +240,15 @@
 #else
 #define INKADE_INKBOY_VIDEO 0
 #endif
+// Boards whose Inkade frames can use FastEPD's fast video scan (FASTEPD::
+// videoScan): the LILYGO, and the Metalio (experimental; serial transport).
+// If the scan is unavailable or rejected, each new frame is a partial update
+// of the game window instead.
+#if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_METALIO_EINK4_PLUS)
+#define INKADE_VIDEO_SCAN 1
+#else
+#define INKADE_VIDEO_SCAN 0
+#endif
 
 // Idle power on the touch boards (Sticky, LILYGO, Metalio): every app, not only
 // the reader, drops to 80 MHz 1.5 s after the last input (games excepted), and
@@ -253,6 +265,28 @@
 #define CPU_FULL_SPEED_MHZ 320
 #else
 #define CPU_FULL_SPEED_MHZ 240
+#endif
+
+// System screens (main menu, Settings, keyboard) are laid out for 480 x 800.
+// The Metalio's 668 x 1200 screen stretches them to its size, with fonts,
+// icons and heights at BOOK32_UI_SCALE_PCT (see UiScale.h). Other boards keep
+// the layout as drawn.
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#define BOOK32_UI_WIDTH SCREEN_WIDTH
+#define BOOK32_UI_HEIGHT SCREEN_HEIGHT
+#define BOOK32_UI_SCALE_PCT 150
+#else
+#define BOOK32_UI_WIDTH 480
+#define BOOK32_UI_HEIGHT 800
+#define BOOK32_UI_SCALE_PCT 100
+#endif
+
+// Touch sounds through a speaker (Metalio: the Bluetooth audio chip's I2S
+// input and an NS4150 amplifier) rather than a buzzer.
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#define BOOK32_HAS_SPEAKER 1
+#else
+#define BOOK32_HAS_SPEAKER 0
 #endif
 
 // Boot diagnostics

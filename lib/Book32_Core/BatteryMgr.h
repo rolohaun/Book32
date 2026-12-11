@@ -39,6 +39,10 @@ public:
     void resetIdleTimer();                // Call when user interacts
     unsigned long getLastActivityTime() const { return _lastActivityTime; }
     void enterIdleSleep();                // Display sleep screen and sleep
+    // Serial "sleep off|on": holds off idle sleep while testing. Not saved;
+    // a restart turns idle sleep back on.
+    void setIdleSleepSuspended(bool s) { _idleSuspended = s; }
+    bool idleSleepSuspended() const { return _idleSuspended; }
     // Draws the cover of the book being read as the sleep screen, with the
     // sleep message under it. Returns false to fall back to the message-only
     // screen (no book yet, no usable cover). Registered by the reader app.
@@ -104,6 +108,7 @@ private:
     volatile bool _cpuReduced;
     std::atomic<int> _fullSpeedHolds{0};
     bool _sleeping;
+    bool _idleSuspended = false;
 
     // Status indicator tracking
     bool _lastDisplayedCharging;       // Last charging state shown on display

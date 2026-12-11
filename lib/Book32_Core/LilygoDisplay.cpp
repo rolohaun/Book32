@@ -63,7 +63,7 @@ void LilygoDisplay::init(uint32_t, bool, uint16_t, bool) {
     _panel.setPasses(4, FULL_PASSES);
     if (!_ready) Serial.println("Metalio panel init failed; display disabled");
     if (_ready) _ready = _panel.setMode(BB_MODE_1BPP) == BBEP_SUCCESS;
-    setGrayPulses(StickyGrayImage::LILYGO_BLACKS, StickyGrayImage::LILYGO_WHITES);
+    setGrayPulses(StickyGrayImage::PANEL_BLACKS, StickyGrayImage::PANEL_WHITES);
     if (_ready) clearScreen();
 }
 #else
@@ -91,7 +91,7 @@ void LilygoDisplay::init(uint32_t, bool, uint16_t, bool) {
     _ready = _panel.initPanel(BB_PANEL_EPDIY_V7, 20000000) == BBEP_SUCCESS;
     if (_ready) _ready = _panel.setPanelSize(960, 540) == BBEP_SUCCESS;
     if (_ready) _ready = _panel.setMode(BB_MODE_1BPP) == BBEP_SUCCESS;
-    setGrayPulses(StickyGrayImage::LILYGO_BLACKS, StickyGrayImage::LILYGO_WHITES);
+    setGrayPulses(StickyGrayImage::PANEL_BLACKS, StickyGrayImage::PANEL_WHITES);
     if (_ready) clearScreen();
 }
 #endif
@@ -161,7 +161,9 @@ bool LilygoDisplay::drawGrayCover(uint8_t* gray, int x, int y, int w, int h) {
     if (!_ready || !getBuffer() || !_panel.currentBuffer() || _gaming || !gray) return false;
     int16_t* errors = static_cast<int16_t*>(ps_malloc(sizeof(int16_t) * 2 * (w + 2)));
     if (!errors) return false;
-    StickyGrayImage::quantize(gray, w, h, errors, StickyGrayImage::LILYGO_TONES, StickyGrayImage::LILYGO_TONE_COUNT);
+    if (!_grayRaw)
+        StickyGrayImage::quantize(gray, w, h, errors, StickyGrayImage::PANEL_TONES, StickyGrayImage::PANEL_TONE_COUNT);
+    _grayRaw = false;
     free(errors);
     stopVideo();
     if (_panel.setMode(BB_MODE_4BPP) != BBEP_SUCCESS) return false;
@@ -287,21 +289,35 @@ void LilygoDisplay::setGameMode(bool active) {
     // After a game the panel's charge settles for a while and shows as a dark
     // bleed; cleaning straight away doesn't help, one full refresh once it has
     // settled does (as entering the eReader showed). maintain() does it.
-    if (!active && _videoMs >= 3000) _settleCleanAt = millis() + SETTLE_CLEAN_MS;
-    if (active) _settleCleanAt = 0;
+    // Play adds up across pause/resume, so a short resume doesn't drop the
+    // clean a long session before it needs.
+    _playMs += _videoMs;
     _videoMs = 0;
+    if (active) {
+        _settleCleanAt = _settleLateAt = 0;
+    } else if (_playMs >= 3000) {
+        const uint32_t now = millis();
+        _settleCleanAt = now + SETTLE_CLEAN_MS;
+        _settleLateAt = _playMs >= SETTLE_LATE_PLAY_MS ? now + SETTLE_LATE_MS : 0;
+    }
 #endif
 }
 
 void LilygoDisplay::maintain(uint32_t lastActivityMs) {
 #if defined(BOARD_METALIO_EINK4_PLUS)
-    if (!_settleCleanAt || _gaming || _live || !_ready) return;
+    if ((!_settleCleanAt && !_settleLateAt) || _gaming || _live || !_ready) return;
     const uint32_t now = millis();
-    if (int32_t(now - _settleCleanAt) < 0 || now - lastActivityMs < 3000) return;  // wait for a quiet moment
-    _settleCleanAt = 0;
+    if (now - lastActivityMs < 3000) return;  // wait for a quiet moment
+    const bool early = _settleCleanAt && int32_t(now - _settleCleanAt) >= 0;
+    const bool late = !_settleCleanAt && _settleLateAt && int32_t(now - _settleLateAt) >= 0;
+    if (!early && !late) return;
+    if (early) _settleCleanAt = 0;
+    else _settleLateAt = 0;
+    if (!_settleCleanAt && !_settleLateAt) _playMs = 0;
     const uint32_t started = millis();
     refresh(false);
-    Serial.printf("LilygoDisplay: settle refresh after the game, %lu ms\n", (unsigned long)(millis() - started));
+    Serial.printf("LilygoDisplay: %s settle refresh after the game, %lu ms\n", early ? "first" : "second",
+                  (unsigned long)(millis() - started));
 #else
     (void)lastActivityMs;
 #endif

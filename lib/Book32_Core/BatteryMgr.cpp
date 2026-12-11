@@ -244,7 +244,7 @@ void BatteryMgr::update() {
     }
 
     // Check for idle timeout (only if enabled and not charging)
-    if (_sleepTimeoutMinutes > 0 && !_cachedStatus.charging) {
+    if (_sleepTimeoutMinutes > 0 && !_cachedStatus.charging && !_idleSuspended) {
         // Signed: activity is also recorded from other tasks (web uploads on
         // the other core). One stamped just after `now` was read must count as
         // "no idle time", not wrap to ~49 days and trigger sleep at once.

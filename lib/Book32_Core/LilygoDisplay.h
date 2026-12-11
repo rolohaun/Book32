@@ -42,6 +42,9 @@ public:
     // `blacks[L]` black passes, then `whites[L]` white ones (lighter steps
     // than a black pass alone). Used by later grayscale refreshes.
     void setGrayPulses(const uint8_t* blacks, const uint8_t* whites = nullptr);
+    // Test hook (serial "gray levels"): the next drawGrayCover takes `gray` as
+    // native levels 0..15, not 8-bit lightness.
+    void setGrayRawOnce() { _grayRaw = true; }
 
     // Live frames while a gesture moves a page: quick black-and-white partial
     // updates with fewer passes and the panel kept powered. `frame` is in the
@@ -56,6 +59,7 @@ public:
 private:
     FASTEPD _panel;
     bool _ready = false, _partial = false, _gaming = false;
+    bool _grayRaw = false;
     bool _frontlightOn = false;
     uint8_t _brightness = 100;
     uint8_t _warmth = 50;
@@ -69,8 +73,14 @@ private:
     // Game video time since the last deep clean (ms): long scanning leaves
     // charge in the panel that a normal full refresh doesn't clear.
     uint32_t _videoMs = 0, _videoStartedAt = 0;
-    uint32_t _settleCleanAt = 0;
+    uint32_t _settleCleanAt = 0, _settleLateAt = 0;
+    // Play since the last settle refresh, across pauses and resumes (ms).
+    uint32_t _playMs = 0;
     static constexpr uint32_t SETTLE_CLEAN_MS = 20000;
+    // After a long session the first settle refresh lands while the panel is
+    // still relaxing and leaves a light patch where the game was (measured
+    // after 10 minutes: gone by ~100 s). A second refresh then clears that.
+    static constexpr uint32_t SETTLE_LATE_MS = 60000, SETTLE_LATE_PLAY_MS = 60000;
     bool _live = false, _liveBase = false;
     void copyCanvas(const uint8_t* canvas);
     void stopVideo();

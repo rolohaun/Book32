@@ -1,4 +1,5 @@
 #include "AppWifi.h"
+#include "AppHeader.h"
 #include "ReaderFontSize.h"
 
 #if BOOK32_HAS_TOUCH
@@ -50,8 +51,8 @@ constexpr int INPUT_TOP = UY(88), INPUT_H = UY(57);
 constexpr int SETTINGS_TOP = UY(150);
 constexpr int SETTINGS_ROW_HEIGHT = UY(82);
 constexpr int SETTINGS_CARD_HEIGHT = UY(74);
-// The "< Settings" / "< Back to Menu" button across the top.
-constexpr int BACK_TOP = UY(55), BACK_BOTTOM = UY(112);
+// The Wi-Fi list's Rescan button, under the header on the right.
+constexpr int RESCAN_TOP = AppHeader::height() + UY(8), RESCAN_H = UY(52);
 #if BOOK32_HAS_GAMEPAD || defined(BOARD_METALIO_EINK4_PLUS)
 constexpr int SETTINGS_HOME_ROWS = 7;  // row 6: gamepad, or the Metalio's Buttons
 #else
@@ -114,11 +115,10 @@ void drawSettingCard(Book32Display& display, FontMgr& fontMgr, int y,
     if (arrow) fontMgr.drawTextRight(display, ">", display.width() - UX(25), y + UY(51), F_BODY, GxEPD_BLACK);
 }
 
-// Page title, rule and the full-width back button at the top of a page.
-void drawPageHeader(Book32Display& display, FontMgr& fontMgr, const char* title, const char* back) {
-    fontMgr.drawText(display, title, UX(15), UY(35), F_SUBTITLE, GxEPD_BLACK);
-    display.drawLine(0, UY(50), display.width(), UY(50), GxEPD_BLACK);
-    drawCenteredButton(display, fontMgr, UX(10), UY(58), display.width() - UX(20), UY(52), back);
+// The shared header (AppHeader.h): Home on Settings' own page, Back on the
+// pages inside it.
+void drawPageHeader(Book32Display& display, FontMgr&, const char* title, AppHeader::Kind kind) {
+    AppHeader::draw(display, title, kind);
 }
 
 void drawPageStatus(Book32Display& display, FontMgr& fontMgr, const String& text) {
@@ -495,7 +495,7 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
     }
 #elif BOOK32_PARALLEL_EPD
     if (_view == LIGHT_BUTTONS) {
-        if (y >= BACK_TOP && y < BACK_BOTTOM) { showSettingsHome(); return; }
+        if (AppHeader::hit(x, y)) { showSettingsHome(); return; }
         const int row = settingsRowAt(y);
         if (row < 0 || row > 3) return;
         auto& controls = LilygoControls::instance();
@@ -515,7 +515,7 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
     }
 #endif
     if (_view == SETTINGS_HOME) {
-        if (y >= BACK_TOP && y < BACK_BOTTOM) {
+        if (AppHeader::hit(x, y)) {
             SoundMgr::getInstance().beep();
             returnToMenu();
             return;
@@ -591,7 +591,7 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
     }
 
     if (_view == GAMEPAD) {
-        if (y >= BACK_TOP && y < BACK_BOTTOM) {
+        if (AppHeader::hit(x, y)) {
             SoundMgr::getInstance().beep();
             closeGamepad();
             return;
@@ -603,7 +603,7 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
     }
 
     if (_view == SLEEP_SCREEN) {
-        if (y >= BACK_TOP && y < BACK_BOTTOM) {
+        if (AppHeader::hit(x, y)) {
             SoundMgr::getInstance().beep();
             showSettingsHome();
             return;
@@ -630,7 +630,7 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
     }
 
     if (_view == READER_DISPLAY) {
-        if (y >= BACK_TOP && y < BACK_BOTTOM) {
+        if (AppHeader::hit(x, y)) {
             SoundMgr::getInstance().beep();
             showSettingsHome();
             return;
@@ -668,10 +668,14 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
 
     if (_view == NETWORK_LIST) {
         if (_connecting) return;
-        if (y >= BACK_TOP && y < BACK_BOTTOM) {
+        if (AppHeader::hit(x, y)) {
             SoundMgr::getInstance().beep();
-            if (x < SCREEN_WIDTH / 2) showSettingsHome();
-            else startScan();
+            showSettingsHome();
+            return;
+        }
+        if (y >= RESCAN_TOP && y < RESCAN_TOP + RESCAN_H && x >= SCREEN_WIDTH / 2) {
+            SoundMgr::getInstance().beep();
+            startScan();
             return;
         }
         if (y >= LIST_TOP && y < LIST_TOP + NETWORKS_PER_PAGE * LIST_ROW_HEIGHT) {
@@ -833,7 +837,7 @@ int keySpotAt(uint16_t x, uint16_t y) {
 
 void AppWifi::metalioTouch(uint16_t x, uint16_t y) {
     auto& controls = MetalioControls::instance();
-    if (y >= BACK_TOP && y < BACK_BOTTOM) {
+    if (AppHeader::hit(x, y)) {
         SoundMgr::getInstance().beep();
         if (_view == METALIO_AUDIO) {
             _view = LIGHT_BUTTONS;
@@ -948,7 +952,7 @@ void AppWifi::drawMetalioAudio() {
     d.firstPage();
     do {
         d.fillScreen(GxEPD_WHITE);
-        drawPageHeader(d, font, "Bluetooth audio", "< Light & Sound");
+        drawPageHeader(d, font, "Bluetooth audio", AppHeader::BACK);
         drawPageStatus(d, font, _status.length() ? _status : MetalioAudio::bluetoothStatus());
         int row = 0;
         drawSettingCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Find earbuds or speaker",
@@ -1093,8 +1097,8 @@ void AppWifi::drawSettingsHome() {
     do {
         display.fillScreen(GxEPD_WHITE);
         // Home is the app menu, or the bookshelf when no app is installed.
-        drawPageHeader(display, fontMgr, "Settings",
-                       AppSelection::getInstance().launcher() ? "< Back to Menu" : "< Back to Library");
+        // Home: the app menu, or the bookshelf when no app is installed.
+        drawPageHeader(display, fontMgr, "Settings", AppHeader::HOME);
         drawPageStatus(display, fontMgr, _status);
 
         drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 0,
@@ -1145,7 +1149,7 @@ void AppWifi::drawLightButtons() {
     d.firstPage();
     do {
         d.fillScreen(GxEPD_WHITE);
-        drawPageHeader(d, font, "Light & Sound", "< Settings");
+        drawPageHeader(d, font, "Light & Sound", AppHeader::BACK);
         drawPageStatus(d, font, _status);
         int row = 0;
         drawSettingCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Front light",
@@ -1172,8 +1176,7 @@ void AppWifi::drawLightButtons() {
     d.firstPage();
     do {
         d.fillScreen(GxEPD_WHITE);
-        font.drawText(d, "Light & Buttons", UX(15), UY(35), F_SUBTITLE, GxEPD_BLACK);
-        drawCenteredButton(d, font, UX(10), UY(58), d.width() - UX(20), UY(52), "< Settings");
+        drawPageHeader(d, font, "Light & Buttons", AppHeader::BACK);
         font.drawTextCentered(d, _status.c_str(), UY(132), F_SMALL, GxEPD_BLACK);
         drawSettingCard(d, font, SETTINGS_TOP, "Brightness", String(controls.brightness()) + "%");
         drawSettingCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT, "Front touch button", controls.actionName(controls.frontAction()));
@@ -1197,7 +1200,7 @@ void AppWifi::drawMetalioKeys() {
     d.firstPage();
     do {
         d.fillScreen(GxEPD_WHITE);
-        drawPageHeader(d, font, "Buttons", "< Settings");
+        drawPageHeader(d, font, "Buttons", AppHeader::BACK);
         drawPageStatus(d, font, _status.length() ? _status : String("Tap beside a key to choose what it does"));
         for (const KeySpot& k : KEY_SPOTS) {
             const char* action = MetalioControls::actionName(s.keys[k.key]);
@@ -1279,7 +1282,7 @@ void AppWifi::drawMetalioKeyPick() {
     d.firstPage();
     do {
         d.fillScreen(GxEPD_WHITE);
-        drawPageHeader(d, font, MetalioControls::keyName(_pickKey), "< Buttons");
+        drawPageHeader(d, font, MetalioControls::keyName(_pickKey), AppHeader::BACK);
         drawPageStatus(d, font, "Choose what this key does");
         for (int a = 0; a < MetalioControls::ACTION_COUNT; ++a) {
             const int x = UX(10) + (a % 2) * (colW + UX(10)), y = PICK_TOP + (a / 2) * PICK_PITCH;
@@ -1308,7 +1311,7 @@ void AppWifi::drawReaderDisplay() {
     display.firstPage();
     do {
         display.fillScreen(GxEPD_WHITE);
-        drawPageHeader(display, fontMgr, "Reading Display", "< Settings");
+        drawPageHeader(display, fontMgr, "Reading Display", AppHeader::BACK);
         drawPageStatus(display, fontMgr, _status);
 
         drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 0,
@@ -1405,9 +1408,9 @@ void AppWifi::drawGamepad() {
     do {
         display.fillScreen(GxEPD_WHITE);
 #if defined(BOARD_METALIO_EINK4_PLUS)
-        drawPageHeader(display, fontMgr, "Bluetooth Gamepad", "< Buttons");
+        drawPageHeader(display, fontMgr, "Bluetooth Gamepad", AppHeader::BACK);
 #else
-        drawPageHeader(display, fontMgr, "Bluetooth Gamepad", "< Settings");
+        drawPageHeader(display, fontMgr, "Bluetooth Gamepad", AppHeader::BACK);
 #endif
         drawPageStatus(display, fontMgr, _status.length() ? _status : state);
 
@@ -1440,7 +1443,7 @@ void AppWifi::drawSleepScreen() {
     display.firstPage();
     do {
         display.fillScreen(GxEPD_WHITE);
-        drawPageHeader(display, fontMgr, "Sleep Screen", "< Settings");
+        drawPageHeader(display, fontMgr, "Sleep Screen", AppHeader::BACK);
         drawPageStatus(display, fontMgr, _status);
 
         drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 0,
@@ -1462,10 +1465,8 @@ void AppWifi::drawNetworkList() {
     display.firstPage();
     do {
         display.fillScreen(GxEPD_WHITE);
-        fontMgr.drawText(display, "Wi-Fi Setup", UX(15), UY(35), F_SUBTITLE, GxEPD_BLACK);
-        display.drawLine(0, UY(50), display.width(), UY(50), GxEPD_BLACK);
-        drawCenteredButton(display, fontMgr, UX(10), UY(58), UX(220), UY(52), "< Settings");
-        drawCenteredButton(display, fontMgr, UX(250), UY(58), UX(220), UY(52), _scanning ? "Scanning..." : "Rescan");
+        drawPageHeader(display, fontMgr, "Wi-Fi Setup", AppHeader::BACK);
+        drawCenteredButton(display, fontMgr, UX(250), RESCAN_TOP, UX(220), RESCAN_H, _scanning ? "Scanning..." : "Rescan");
         String status = fittedText(fontMgr, _status, display.width() - UX(30), F_SMALL);
         fontMgr.drawTextCentered(display, status.c_str(), UY(145), F_SMALL, GxEPD_BLACK);
 

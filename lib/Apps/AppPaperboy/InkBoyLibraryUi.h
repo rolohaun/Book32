@@ -5,6 +5,7 @@
 #include "Config.h"
 #include "RomFormat.h"
 #include "PadMapping.h"
+#include "AppHeader.h"
 namespace InkBoyLibraryUi {
 #if INKADE_INKBOY_VIDEO
 // 480x800 portrait.
@@ -79,15 +80,19 @@ inline void center(Adafruit_GFX& d,const char* s,int x,int y,int w,int size=2,ui
 }
 inline void header(Adafruit_GFX& d,uint8_t mask,InkSystem selected,unsigned count){
 #if defined(BOARD_METALIO_EINK4_PLUS)
-    d.fillScreen(1);
-    for(int i=0;i<2;i++){d.drawRoundRect(LEFT+i,10+i,BACK_W-2*i,52-2*i,10,0);d.drawRoundRect(CONTROLS_X+i,10+i,CONTROLS_W-2*i,52-2*i,10,0);}
-    center(d,"< InkDeck",LEFT,28,BACK_W);center(d,"Controls >",CONTROLS_X,28,CONTROLS_W);
+    // Home (the shared header button); the header's other buttons sit
+    // level with it.
+    const AppHeader::Rect hb=AppHeader::button();
+    d.fillScreen(1);AppHeader::drawButton(d,AppHeader::HOME);
+    for(int i=0;i<2;i++)d.drawRoundRect(CONTROLS_X+i,hb.y+i,CONTROLS_W-2*i,hb.h-2*i,10,0);
+    center(d,"Controls >",CONTROLS_X,hb.y+(hb.h-16)/2,CONTROLS_W);
 #else
-    d.fillScreen(1);text(d,"< InkDeck",LEFT,26);
+    const AppHeader::Rect hb=AppHeader::button();
+    d.fillScreen(1);AppHeader::drawButton(d,AppHeader::HOME);
 #if defined(BOARD_SEEED_STICKY)
-    d.drawRoundRect(SETTINGS_X,12,RIGHT-SETTINGS_X,40,8,0);center(d,"Display >",SETTINGS_X,24,RIGHT-SETTINGS_X);
+    d.drawRoundRect(SETTINGS_X,hb.y,RIGHT-SETTINGS_X,hb.h,8,0);center(d,"Display >",SETTINGS_X,hb.y+(hb.h-16)/2,RIGHT-SETTINGS_X);
 #endif
-    d.drawRoundRect(CONTROLS_X,12,CONTROLS_W,40,8,0);center(d,"Controls >",CONTROLS_X,24,CONTROLS_W);
+    d.drawRoundRect(CONTROLS_X,hb.y,CONTROLS_W,hb.h,8,0);center(d,"Controls >",CONTROLS_X,hb.y+(hb.h-16)/2,CONTROLS_W);
 #endif
     text(d,"Inkade",LEFT,91,4);text(d,"Your games, one place.",LEFT+2,138,2);
     int left=LEFT,w=tabWidth(mask);char label[24];
@@ -137,7 +142,7 @@ inline void footer(Adafruit_GFX& d,unsigned page,unsigned pages,const char* mess
 // waiting for a press (-1 none).
 constexpr int CONTROL_ROWS=PadMapping::ACTION_COUNT+1;
 inline void controls(Adafruit_GFX& d,const char* const* values,bool keyboard,int cursor,int capture,const char* message){
-    d.fillScreen(1);text(d,"< Inkade",LEFT,26);
+    d.fillScreen(1);AppHeader::drawButton(d,AppHeader::BACK);
     text(d,"Controls",LEFT,CTRL_Y-86,4);text(d,keyboard?"Keyboard keys in games":"Gamepad buttons in games",LEFT+2,CTRL_Y-40,2);
     for(int row=0;row<CONTROL_ROWS;row++){
         const int y=CTRL_Y+row*CTRL_STEP,textY=y+(CTRL_H-16)/2;

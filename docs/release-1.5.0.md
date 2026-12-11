@@ -41,6 +41,28 @@ device.
   to wait for a clearing refresh and five boot-screen updates; it now shows
   the boot screen once, without the progress bar.
 
+## Updated December 10, 2026
+
+The 1.5.0 images were rebuilt with these changes; installing 1.5.0 again
+picks them up.
+
+- **One header on every app screen.** Each app's main screen (eReader
+  bookshelf, Todo, Klipper, Settings, Inkade) has a **Home** button with a
+  house icon in the top-left corner that goes to the home screen. Screens
+  inside an app (Settings pages, reading settings, Inkade's controls, display
+  and saves screens) have a **Back** button in the same place. The labels
+  "< Menu", "< InkDeck", "< Inkade" and "Back to Menu" are gone.
+- **Klipper responds to touch:** tap Home, or tap anywhere else to scan or
+  refresh.
+- **Metalio E-INK4 Plus (built from source):** sleep-screen covers use a gray
+  scale measured on this panel instead of the LILYGO's, so they are no longer
+  too dark; after a long Inkade session the screen gets a second cleaning
+  refresh a minute after leaving the game, which clears the gray bleed; larger
+  book covers on the bookshelf.
+- Serial test commands: `sleep off` / `sleep on` (until restart),
+  `gray pulses` and `gray levels` for tuning grayscale, and `key` presses
+  count as activity.
+
 ## All three devices
 
 Firmware and web-interface images are rebuilt as 1.5.0 for each board. Pinouts

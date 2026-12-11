@@ -39,6 +39,30 @@ constexpr Tone LILYGO_TONES[] = {{0, 0}, {1, 0}, {2, 0}, {3, 31}, {4, 41}, {5, 5
                                  {8, 145}, {9, 168}, {10, 168}, {11, 205}, {12, 227}, {13, 245}, {14, 253}, {15, 255}};
 constexpr int LILYGO_TONE_COUNT = sizeof(LILYGO_TONES) / sizeof(LILYGO_TONES[0]);
 
+// METALIO (E-INK4 Plus, same FastEPD path): a black pass moves this panel about
+// four times as far as the LilyGo's, so the LilyGo table drew levels 0-6 all
+// black and covers came out dark. Fitted with serial "gray pulses" and
+// "gray levels", photographed and measured the same way (2026-12-10). Deep
+// blacks plus one to three white passes fill the middle tones.
+constexpr uint8_t METALIO_BLACKS[16] = {8, 3, 2, 8, 6, 5, 4, 3, 2, 14, 8, 6, 1, 10, 6, 0};
+constexpr uint8_t METALIO_WHITES[16] = {0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 3, 3, 0};
+constexpr Tone METALIO_TONES[] = {{0, 0}, {1, 14}, {2, 43}, {3, 63}, {4, 79}, {5, 92}, {6, 111}, {7, 142},
+                                  {8, 178}, {9, 193}, {10, 205}, {11, 212}, {12, 226}, {13, 226}, {14, 236}, {15, 255}};
+constexpr int METALIO_TONE_COUNT = sizeof(METALIO_TONES) / sizeof(METALIO_TONES[0]);
+
+// The table the parallel-panel driver uses on this board.
+#if defined(BOARD_METALIO_EINK4_PLUS)
+constexpr const uint8_t* PANEL_BLACKS = METALIO_BLACKS;
+constexpr const uint8_t* PANEL_WHITES = METALIO_WHITES;
+constexpr const Tone* PANEL_TONES = METALIO_TONES;
+constexpr int PANEL_TONE_COUNT = METALIO_TONE_COUNT;
+#else
+constexpr const uint8_t* PANEL_BLACKS = LILYGO_BLACKS;
+constexpr const uint8_t* PANEL_WHITES = LILYGO_WHITES;
+constexpr const Tone* PANEL_TONES = LILYGO_TONES;
+constexpr int PANEL_TONE_COUNT = LILYGO_TONE_COUNT;
+#endif
+
 // Converts 8-bit gray (0 black .. 255 white) to pulse counts in place, with
 // serpentine Floyd-Steinberg diffusion of the lightness error. `errors` needs
 // 2 * (width + 2) int16 values of scratch.

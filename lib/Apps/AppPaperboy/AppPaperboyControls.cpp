@@ -1,6 +1,7 @@
 // Inkade's Controls screen: which gamepad buttons press each game button.
 // The mapping lives in NVS, so it needs no card and survives updates.
 #include "AppPaperboy.h"
+#include "AppHeader.h"
 #if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 #include <Preferences.h>
 #include "DisplayMgr.h"
@@ -111,7 +112,7 @@ void AppPaperboy::controlsBack() {
 }
 
 void AppPaperboy::controlsTap(uint16_t x, uint16_t y) {
-    if (y < 60) { controlsBack(); return; }
+    if (y < 60 || AppHeader::hit(x, y)) { controlsBack(); return; }
     const int row = InkBoyLibraryUi::controlRowAt(x, y, InkBoyLibraryUi::CONTROL_ROWS);
     if (row < 0) {
         if (_capture >= 0) controlsBack();  // a tap elsewhere cancels waiting

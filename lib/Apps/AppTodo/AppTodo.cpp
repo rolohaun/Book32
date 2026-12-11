@@ -4,6 +4,7 @@
 #include "InputMgr.h"
 #include "FontMgr.h"
 #include "AppMgr.h"
+#include "AppHeader.h"
 #include "icon_todo.h"
 #include "../Book32_Core/Book32FS.h"
 #include <ArduinoJson.h>
@@ -17,14 +18,15 @@ struct TodoDirtyRect {
     int h;
 };
 
+// The list starts under the shared header; index -1 is its Home button.
+static constexpr int LIST_TOP = AppHeader::height() + 4;
+static constexpr int ITEM_HEIGHT = 70;
+
 static TodoDirtyRect todoItemRect(int index, int screenW) {
-    const int BACK_Y = 55;
-    const int BACK_HEIGHT = 50;
-    const int ITEM_HEIGHT = 70;
     if (index < 0) {
-        return {0, BACK_Y, screenW, BACK_HEIGHT + 4};
+        return {0, 0, screenW, AppHeader::height()};
     }
-    return {0, BACK_Y + BACK_HEIGHT + (index * ITEM_HEIGHT), screenW, ITEM_HEIGHT + 4};
+    return {0, LIST_TOP + (index * ITEM_HEIGHT), screenW, ITEM_HEIGHT + 4};
 }
 
 static TodoDirtyRect unionTodoRect(TodoDirtyRect a, TodoDirtyRect b) {
@@ -186,19 +188,15 @@ void AppTodo::handleInput(InputAction action) {
     }
 }
 
-void AppTodo::handleTouch(uint16_t, uint16_t y) {
-    constexpr int BACK_Y = 55;
-    constexpr int BACK_HEIGHT = 50;
-    constexpr int ITEM_HEIGHT = 70;
-
-    if (y >= BACK_Y && y < BACK_Y + BACK_HEIGHT) {
+void AppTodo::handleTouch(uint16_t x, uint16_t y) {
+    if (AppHeader::hit(x, y)) {
         SoundMgr::getInstance().beep();
         AppMgr::getInstance().switchTo(0);
         return;
     }
 
-    if (y < BACK_Y + BACK_HEIGHT) return;
-    int index = (static_cast<int>(y) - BACK_Y - BACK_HEIGHT) / ITEM_HEIGHT;
+    if (y < LIST_TOP) return;
+    int index = (static_cast<int>(y) - LIST_TOP) / ITEM_HEIGHT;
     if (index >= 0 && index < static_cast<int>(_todos.size())) {
         SoundMgr::getInstance().beep();
         _previousSelectedIndex = _selectedIndex;
@@ -248,8 +246,6 @@ void AppTodo::drawTodoList() {
     }
     _selectionOnlyRedraw = false;
 
-    const int BACK_HEIGHT = 50;
-    const int ITEM_HEIGHT = 70;  // Increased for 2-line text
     const int CHECKBOX_SIZE = 24;
     const int PADDING = 20;
     const int TEXT_X = PADDING + CHECKBOX_SIZE + 15;
@@ -259,23 +255,10 @@ void AppTodo::drawTodoList() {
     do {
         display.fillScreen(GxEPD_WHITE);
 
-        // Header
-        fontMgr.drawText(display, "Todo List", 15, 35, FONT_SIZE_SUBTITLE, GxEPD_BLACK);
-        display.drawLine(0, 50, screenW, 50, GxEPD_BLACK);
+        // Header: Home (index -1 when picked with keys) and the title.
+        AppHeader::draw(display, "Todo List", AppHeader::HOME, _selectedIndex == -1 && !BOOK32_HAS_TOUCH);
 
-        int y = 55;
-
-        // Back to Menu option
-        bool backSelected = (_selectedIndex == -1);
-        if (backSelected) {
-            display.fillRect(0, y, screenW, BACK_HEIGHT, GxEPD_BLACK);
-        }
-        uint16_t backColor = backSelected ? GxEPD_WHITE : GxEPD_BLACK;
-        fontMgr.drawText(display, "<  Back to Menu", PADDING, y + 32, FONT_SIZE_MENU, backColor);
-        if (!backSelected) {
-            display.drawLine(PADDING, y + BACK_HEIGHT - 2, screenW - PADDING, y + BACK_HEIGHT - 2, GxEPD_BLACK);
-        }
-        y += BACK_HEIGHT;
+        int y = LIST_TOP;
 
         // Todo items
         if (_todos.empty()) {

@@ -1,6 +1,7 @@
 // Inkade on the Sticky: InkBoy's display loop, display settings, presets and
 // the transition test.
 #include "AppPaperboy.h"
+#include "AppHeader.h"
 #if INKADE_INKBOY_VIDEO
 #include "DisplayMgr.h"
 #include "GameViewport.h"
@@ -316,7 +317,7 @@ void AppPaperboy::paintSettings() {
     d.setGameMode(false);
     d.setFullWindow(); d.fillScreen(GxEPD_WHITE);
     const char* titles[] = {"Display", "Doses", "Hold flags", "History", "Presets"};
-    text(d, _settingsPage == PAGE_MAIN ? "< Inkade" : "< Display", LEFT, 26);
+    AppHeader::drawButton(d, AppHeader::BACK);  // to Inkade's library, or the Display page
     text(d, titles[_settingsPage], LEFT, 70, 3);
     const char* notes[] = {
         _display.video.mode == MODE_GRAYSCALE ? "Fast grayscale: shades by partial drive doses." :
@@ -387,7 +388,7 @@ void AppPaperboy::paintTest() {
     auto& d = DisplayMgr::getInstance().getDisplay();
     d.setGameMode(false);
     d.setFullWindow(); d.fillScreen(GxEPD_WHITE);
-    text(d, "< Display", LEFT, 26);
+    AppHeader::drawButton(d, AppHeader::BACK);  // to the Display page
     using GameViewport::X; using GameViewport::Y;
     constexpr int BAND_PX = 36 * GameViewport::SCALE;
     for (int band = 0; band < 4; ++band) {

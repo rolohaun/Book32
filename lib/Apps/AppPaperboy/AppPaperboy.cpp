@@ -1,4 +1,5 @@
 #include "AppPaperboy.h"
+#include "AppHeader.h"
 #include <esp_heap_caps.h>
 #if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 #include "ConsoleCore.h"
@@ -752,7 +753,9 @@ void AppPaperboy::tap(uint16_t x, uint16_t y) {
     if (!_playing && !_paused && y < 60 && x >= InkBoyLibraryUi::SETTINGS_X) { openSettings(); return; }
 #endif
     if (!_playing && !_paused && InkBoyLibraryUi::controlsAt(x, y)) { openControls(); return; }
-    if (y < (_playing && _nesVideo ? NesViewport::Y : InkBoyLibraryUi::HEADER_TAP)) { back(); return; }
+    // The header: Home in the library, Back (resume) on the pause screen.
+    if (y < (_playing && _nesVideo ? NesViewport::Y : InkBoyLibraryUi::HEADER_TAP) ||
+        (!_playing && AppHeader::hit(x, y))) { back(); return; }
     if (_paused) {
         const PauseLayout& p = PAUSE;
         if (_confirmation) {
@@ -1038,10 +1041,11 @@ void AppPaperboy::paintGame() {
 void AppPaperboy::paintPause() {
     auto& d = DisplayMgr::getInstance().getDisplay();
     d.setGameMode(false); d.setFullWindow(); d.fillScreen(GxEPD_WHITE);
+    // Back (to the game) in the shared header's place.
+    AppHeader::drawButton(d, AppHeader::BACK);
 #if defined(BOARD_METALIO_EINK4_PLUS)
-    label(d, "Game saves", 20, 44, 4);  // Resume is the first button below
+    label(d, "Game saves", AppHeader::titleX(), 30, 4);
 #else
-    label(d, "< Resume game", 20, 24);
     label(d, "Game saves", 20, 85, 3);
 #endif
 #if defined(BOARD_METALIO_EINK4_PLUS)

@@ -1,4 +1,5 @@
 #include "AppReader.h"
+#include "AppHeader.h"
 #include "ReaderChapters.h"
 #include "SoundMgr.h"
 #include "DisplayMgr.h"
@@ -37,7 +38,11 @@ static const unsigned long PROGRESS_SAVE_DELAY_MS = 2000;
 // The library is a bookshelf: three rounded planks of three books, each book
 // standing on its plank with its title on the plank's front. Covers are decoded (and cached) at
 // up to this size; the LILYGO's taller screen takes larger ones.
-#if BOOK32_PARALLEL_EPD
+#if defined(BOARD_METALIO_EINK4_PLUS)
+// 668x1200: each shelf cell is ~208 x 335, room for larger covers.
+static const int LIBRARY_COVER_WIDTH = 168;
+static const int LIBRARY_COVER_HEIGHT = 224;
+#elif BOOK32_PARALLEL_EPD
 static const int LIBRARY_COVER_WIDTH = 120;
 static const int LIBRARY_COVER_HEIGHT = 160;
 #else
@@ -315,17 +320,12 @@ struct Bookcase {
         for (int slot = 0; slot < PER_PAGE; ++slot) if (cell(slot).contains(x, y)) return slot;
         return -1;
     }
-    // The header's one button ("< Menu", "Settings" or "Update").
-    // Larger on big screens (UiScale.h); it stays within the header.
-    LibraryRect button(bool battery) const {
-        const int bw = Ui::s(128), bh = min(Ui::s(42), HEADER_H - 30);
-        return {w - 20 - bw - (battery ? 64 : 0), (HEADER_H - bh) / 2, bw, bh};
+    // The header's Home button: the shared one (AppHeader.h), top left.
+    LibraryRect button(bool = false) const {
+        const AppHeader::Rect b = AppHeader::button();
+        return {b.x, b.y, b.w, b.h};
     }
-    // Taps for the button: the whole header to the right of the title.
-    bool buttonHit(int x, int y) const {
-        const LibraryRect r = button(false);
-        return y < HEADER_H + 10 && x >= r.x - 24;
-    }
+    bool buttonHit(int x, int y) const { return AppHeader::hit(x, y); }
     LibraryRect footer() const { return {0, h - FOOTER_H, w, FOOTER_H}; }
 };
 
@@ -1505,32 +1505,22 @@ void AppReader::drawLibrary() {
     do {
         display.fillScreen(GxEPD_WHITE);
 
-        // === Header: the shelf's title, the count and "< Menu" with apps ===
+        // === Header: Home (with apps), the shelf's title and the count ===
+        const int titleX = _home ? 20 : AppHeader::titleX();
         {
-            // Long names step down a size, then lose letters, to clear the button.
-            const int maxW = (_home ? screenW - 20 : shelf.button(false).x - 12) - 20;
+            // Long names step down a size, then lose letters, to fit.
+            const int maxW = screenW - titleX - 20;
             int size = FONT_SIZE_TITLE;
             String title = _shelfTitle;
             if (fontMgr.getTextWidth(title.c_str(), size) > maxW) size = FONT_SIZE_BODY;
             for (int cut = 1; fontMgr.getTextWidth(title.c_str(), size) > maxW && cut < int(_shelfTitle.length()); ++cut)
                 title = _shelfTitle.substring(0, _shelfTitle.length() - cut) + "...";
-            fontMgr.drawText(display, title.c_str(), 20, size == FONT_SIZE_TITLE ? 52 : 48, size, GxEPD_BLACK);
+            fontMgr.drawText(display, title.c_str(), titleX, size == FONT_SIZE_TITLE ? 52 : 48, size, GxEPD_BLACK);
         }
         char countText[24];
         snprintf(countText, sizeof(countText), _books.size() == 1 ? "%d book" : "%d books", (int)_books.size());
-        fontMgr.drawText(display, countText, 22, 78, FONT_SIZE_SMALL, GxEPD_BLACK);
-        if (!_home) {
-            const LibraryRect r = shelf.button(false);
-            const bool selected = _selectedBookIndex == -1 && !BOOK32_HAS_TOUCH;
-            const char* label = "<  Menu";
-            if (selected) display.fillRoundRect(r.x, r.y, r.w, r.h, 8, GxEPD_BLACK);
-            display.drawRoundRect(r.x, r.y, r.w, r.h, 8, GxEPD_BLACK);
-            display.drawRoundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 7, GxEPD_BLACK);
-            const GFXfont* labelFont = Ui::s(100) > 100 ? &FreeSans18pt7b : &FreeSans12pt7b;
-            const int labelW = textWidthForFont(display, label, labelFont);
-            drawTextWithFont(display, label, r.x + (r.w - labelW) / 2, r.y + r.h / 2 + (Ui::s(100) > 100 ? 12 : 7),
-                             labelFont, selected ? GxEPD_WHITE : GxEPD_BLACK);
-        }
+        fontMgr.drawText(display, countText, titleX + 2, 78, FONT_SIZE_SMALL, GxEPD_BLACK);
+        if (!_home) AppHeader::drawButton(display, AppHeader::HOME, _selectedBookIndex == -1 && !BOOK32_HAS_TOUCH);
 
         // === The shelves: a rounded plank under each row of books ===
         for (int row = 0; row < Bookcase::ROWS; ++row)
@@ -2026,6 +2016,11 @@ void AppReader::menuFontSize(int px) {
 
 void AppReader::menuTouch(uint16_t x, uint16_t y) {
     const MenuLayout layout(SCREEN_WIDTH, SCREEN_HEIGHT);
+    if (AppHeader::hit(x, y)) {
+        SoundMgr::getInstance().beep();
+        closeMenu();
+        return;
+    }
     for (int i = 0; i < 4; i++) {
         if (layout.sizeStep[i].contains(x, y)) {
             menuFontSize(_fontPx + SIZE_STEPS[i]);
@@ -2087,8 +2082,8 @@ void AppReader::drawMenu() {
     do {
         display.fillScreen(GxEPD_WHITE);
         display.setTextColor(GxEPD_BLACK);
-        fonts.drawText(display, "Reading settings", layout.margin, layout.titleBaseline, FONT_SIZE_SUBTITLE);
-        display.drawFastHLine(layout.margin, layout.titleBaseline + 14, w - layout.margin * 2, GxEPD_BLACK);
+        // The shared header: Back returns to the page.
+        AppHeader::draw(display, "Reading settings", AppHeader::BACK);
 
         fonts.drawText(display, "Text size", layout.margin, layout.sizeLabelY, FONT_SIZE_BODY);
         for (int i = 0; i < 4; i++) {

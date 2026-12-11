@@ -111,7 +111,7 @@ void InputMgr::pollSerialCommands() {
     while (Serial.available()) {
         const char ch = Serial.read();
         if (ch != '\n' && ch != '\r') {
-            if (_serialLine.length() < 48) _serialLine += ch;
+            if (_serialLine.length() < 128) _serialLine += ch;
             continue;
         }
         if (_serialLine.isEmpty()) continue;
@@ -157,7 +157,17 @@ void InputMgr::pollSerialCommands() {
                                 : !strcmp(k, "select") ? INPUT_SELECT : !strcmp(k, "back") ? INPUT_BACK
                                 : !strcmp(k, "home") ? INPUT_HOME : INPUT_NONE;
             if (a != INPUT_NONE) enqueueAction(a);
+            // Counts as activity, as a real press does (keeps long tests awake;
+            // "key none" does only that).
+            BatteryMgr::getInstance().resetIdleTimer();
             Serial.printf("Serial: key %s\n", k);
+        }
+        else if (!strcmp(line, "sleep off") || !strcmp(line, "sleep on")) {
+            // Idle sleep off for long tests (until restart).
+            const bool off = line[7] == 'f';
+            BatteryMgr::getInstance().setIdleSleepSuspended(off);
+            BatteryMgr::getInstance().resetIdleTimer();
+            Serial.printf("Serial: idle sleep %s\n", off ? "off until restart" : "on");
         }
         else if (!strcmp(line, "cover")) {
             _serialLine = "";
@@ -165,13 +175,30 @@ void InputMgr::pollSerialCommands() {
             return;
         }
 #if BOOK32_PARALLEL_EPD
-        else if (!strcmp(line, "gray ramp")) {
+        else if (!strncmp(line, "gray pulses", 11)) {
+            // Test hook: "gray pulses B0..B15 W0..W15", the black and white
+            // pass counts per native level, until restart (for "gray levels").
+            static uint8_t blacks[16], whites[16];
+            const char* p = line + 11;
+            char* end;
+            int n = 0;
+            for (; n < 32; ++n) {
+                const long v = strtol(p, &end, 10);
+                if (end == p) break;
+                (n < 16 ? blacks[n] : whites[n - 16]) = uint8_t(v);
+                p = end;
+            }
+            if (n == 32) DisplayMgr::getInstance().getDisplay().setGrayPulses(blacks, whites);
+            Serial.printf("Serial: gray pulses %s\n", n == 32 ? "set" : "need 32 numbers");
+        }
+        else if (!strcmp(line, "gray ramp") || !strcmp(line, "gray levels")) {
             // The 16 native gray levels as labelled bands, 0 (top) to 15,
             // for measuring the panel's tone response. Each band's ends stay
             // white, a local reference that cancels uneven lighting.
             _serialLine = "";
+            const bool raw = line[5] == 'l';  // "gray levels": native levels, no tone table
             Book32Display& display = DisplayMgr::getInstance().getDisplay();
-            constexpr int LABEL_W = 48, LEVELS = StickyGrayImage::LILYGO_TONE_COUNT;
+            constexpr int LABEL_W = 48, LEVELS = StickyGrayImage::PANEL_TONE_COUNT;
             const int bandH = display.height() / LEVELS, w = display.width() - LABEL_W;
             uint8_t* gray = static_cast<uint8_t*>(ps_malloc(w * bandH * LEVELS));
             if (!gray) return;
@@ -183,12 +210,17 @@ void InputMgr::pollSerialCommands() {
                 for (int row = 0; row < bandH; ++row) {
                     uint8_t* line = gray + (i * bandH + row) * w;
                     memset(line, 255, w);
-                    memset(line + w / 5, StickyGrayImage::LILYGO_TONES[i].lightness, w * 3 / 5);
+                    memset(line + w / 5, raw ? i : StickyGrayImage::PANEL_TONES[i].lightness, w * 3 / 5);
                 }
                 display.setCursor(8, i * bandH + bandH / 2 - 7);
                 display.print(i);
             }
             display.setTextSize(1);
+            if (raw) {
+                // White margins are level 15 in raw mode.
+                for (int k = 0; k < w * bandH * LEVELS; ++k) if (gray[k] == 255) gray[k] = 15;
+                display.setGrayRawOnce();
+            }
             const bool drawn = display.drawGrayCover(gray, LABEL_W, 0, w, bandH * LEVELS);
             free(gray);
             Serial.printf("Serial: gray ramp %s\n", drawn ? "drawn" : "unavailable");

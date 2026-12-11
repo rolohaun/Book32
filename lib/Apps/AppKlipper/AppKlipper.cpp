@@ -2,6 +2,9 @@
 #include "DisplayMgr.h"
 #include "AppMgr.h"
 #include "FontMgr.h"
+#include "AppHeader.h"
+#include "InputMgr.h"
+#include "SoundMgr.h"
 #include "Book32FS.h"
 #include "GamepadMgr.h"
 #include "icon_klipper.h"
@@ -101,6 +104,15 @@ void AppKlipper::start() {
     loadSettings();
 
     InputMgr::getInstance().setCallback(std::bind(&AppKlipper::handleInput, this, std::placeholders::_1));
+#if BOOK32_HAS_TOUCH
+    // Home in the header; a tap anywhere else scans (or refreshes the list),
+    // as the board's press does.
+    InputMgr::getInstance().setTouchCallback([this](uint16_t x, uint16_t y) {
+        SoundMgr::getInstance().beep();
+        if (AppHeader::hit(x, y)) AppMgr::getInstance().switchTo(0);
+        else handleInput(INPUT_NEXT);
+    });
+#endif
 
     // Draw initial screen first (full refresh), then start scanning
     draw();
@@ -114,6 +126,8 @@ void AppKlipper::start() {
 
 void AppKlipper::stop() {
     Serial.println("Klipper App Stopped");
+    InputMgr::getInstance().clearCallback();
+    InputMgr::getInstance().clearTouchCallback();
     // Stop scan task if running
     if (_scanTaskHandle != NULL) {
         vTaskDelete(_scanTaskHandle);
@@ -676,16 +690,15 @@ void AppKlipper::drawScanning() {
         _lastFullRefreshTime = millis();
         _firstDraw = false;
     } else {
-        display.setPartialWindow(30, screenH / 2 - 95, screenW - 60, 150);
+        // The status in the middle and the footer hint below it.
+        display.setPartialWindow(0, screenH / 2 - 95, screenW, screenH / 2 + 95);
     }
 
     display.firstPage();
     do {
         display.fillScreen(GxEPD_WHITE);
 
-        // Header
-        fontMgr.drawText(display, "Klipper", 15, 35, FONT_SIZE_SUBTITLE, GxEPD_BLACK);
-        display.drawLine(0, 50, screenW, 50, GxEPD_BLACK);
+        AppHeader::draw(display, "Klipper", AppHeader::HOME);
 
         if (_scanning) {
             // Centered "Scanning..." text with IP count
@@ -711,11 +724,13 @@ void AppKlipper::drawScanning() {
         } else if (_printers.empty()) {
             // No printers found - simple message
             fontMgr.drawTextCentered(display, "No printers found", screenH / 2 - 40, FONT_SIZE_MENU, GxEPD_BLACK);
-            fontMgr.drawTextCentered(display, "Press to scan again", screenH / 2 + 20, FONT_SIZE_BODY, GxEPD_BLACK);
+            fontMgr.drawTextCentered(display, BOOK32_HAS_TOUCH ? "Tap to scan again" : "Press to scan again",
+                                 screenH / 2 + 20, FONT_SIZE_BODY, GxEPD_BLACK);
         }
 
         // Footer
-        fontMgr.drawTextCentered(display, "Press: Scan  |  Hold: Menu", screenH - 30, FONT_SIZE_SMALL, GxEPD_BLACK);
+        if (!BOOK32_HAS_TOUCH)
+            fontMgr.drawTextCentered(display, "Press: Scan  |  Hold: Home", screenH - 30, FONT_SIZE_SMALL, GxEPD_BLACK);
 
     } while (display.nextPage());
 }
@@ -748,7 +763,7 @@ void AppKlipper::drawPrinterList() {
         _lastFullRefreshTime = now;
         _firstDraw = false;
     } else {
-        display.setPartialWindow(0, 50, screenW, screenH - 100);
+        display.setPartialWindow(0, AppHeader::height(), screenW, screenH - AppHeader::height());
     }
 
     display.firstPage();
@@ -760,13 +775,8 @@ void AppKlipper::drawPrinterList() {
         int y = 0;
 
         // === Header ===
-        y = 35;
-        fontMgr.drawText(display, "Klipper Printers", MARGIN, y, FONT_SIZE_SUBTITLE, GxEPD_BLACK);
-
-        // Battery display removed from Klipper screen
-
-        y += 10;
-        display.drawLine(0, y, screenW, y, GxEPD_BLACK);
+        AppHeader::draw(display, "Klipper Printers", AppHeader::HOME);
+        y = AppHeader::height();
 
         // === Found X printer(s) ===
         y += 22;
@@ -842,7 +852,8 @@ void AppKlipper::drawPrinterList() {
         }
 
         // === Footer ===
-        fontMgr.drawTextCentered(display, "Press: Refresh  |  Hold: Menu", screenH - 30, FONT_SIZE_SMALL, GxEPD_BLACK);
+        fontMgr.drawTextCentered(display, BOOK32_HAS_TOUCH ? "Tap to refresh" : "Press: Refresh  |  Hold: Home",
+                                 screenH - 30, FONT_SIZE_SMALL, GxEPD_BLACK);
 
     } while (display.nextPage());
 }

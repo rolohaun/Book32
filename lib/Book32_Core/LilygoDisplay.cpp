@@ -395,17 +395,27 @@ bool LilygoDisplay::refreshGame(bool clean, bool smooth) {
     // shows frames as partial updates of the game window (smooth = false).
     if (smooth && (!INKADE_VIDEO_SCAN || !_videoAvailable)) return false;
     const uint8_t rotation = getRotation();
+    // Portrait (1, 3), or landscape (0, 2) for gamepad play on the Metalio.
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    if (rotation > 3) return false;
+#else
     if (rotation != 1 && rotation != 3) return false;
+#endif
+    const bool landscape = GameViewport::landscape(rotation);
     const int rowRepeat = _nesGame ? 2 : 3;
     BB_RECT rect = {(_nesGame ? NesViewport::nativeX(rotation) : GameViewport::nativeX(rotation)) + LilygoLayout::INSET,
                     (_nesGame ? NesViewport::nativeY(rotation) : GameViewport::nativeY(rotation)) + LilygoLayout::INSET,
-                    _nesGame ? NesViewport::H : GameViewport::H, _nesGame ? NesViewport::W : GameViewport::W};
+                    _nesGame ? NesViewport::nativeW(rotation) : GameViewport::nativeW(rotation),
+                    _nesGame ? NesViewport::nativeH(rotation) : GameViewport::nativeH(rotation)};
     if (smooth && !_videoHistory && !_nesHistoryBanks[0]) {
         const size_t stateBytes = _nesGame ? NesViewport::HISTORY_BYTES : (rect.w / 2) * (rect.h / rowRepeat);
         // An all-internal requirement wastes usable SRAM if a single bank
         // cannot fit. Each smaller bank can fall back independently, while
         // reserving 20 KiB for runtime work and rolling back on real failure.
-        if(_nesGame) {
+        // Landscape NES rows (256 pixels) don't divide into the banks: one
+        // PSRAM history, copied a row at a time by the scan.
+        if(_nesGame && landscape) _videoHistory = (uint8_t*)ps_malloc(stateBytes);
+        else if(_nesGame) {
             NesHistoryMemory::allocate(_nesHistoryBanks,
                 [](){return heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);},
                 [](size_t bytes){return (uint8_t*)heap_caps_malloc(bytes,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);},
@@ -422,7 +432,7 @@ bool LilygoDisplay::refreshGame(bool clean, bool smooth) {
 #endif
         if (!_videoHistory && !_nesHistoryBanks[0]) _videoHistory = (uint8_t*)ps_malloc(stateBytes);
         if (!_videoHistory && !_nesHistoryBanks[0]) return false; // App falls back to the known four-pass mode.
-        if (_nesGame) {
+        if (_nesGame && !landscape) {
             unsigned internal=0;
             for(auto bank:_nesHistoryBanks)if(bank && esp_ptr_internal(bank))++internal;
             Serial.printf("NES video history: %u bytes; %u/%u internal banks; internal free %u; largest %u\n",

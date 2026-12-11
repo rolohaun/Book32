@@ -875,11 +875,12 @@ int FASTEPD::videoScan(const BB_RECT& rect, const uint8_t* source, uint8_t* hist
     // 2 bits per native pixel, MSB first, over an 8-bit i80 bus.
 #if defined(BOARD_METALIO_EINK4_PLUS)
     // Metalio E-INK4 Plus: 1216 x 684 native, 8-bit bus, 16 bytes of padding.
-    // Only the Inkade windows: GB 3x (432 x 480 native) and NES 2x (480 x 512).
+    // Only the Inkade windows: GB 3x (432 x 480 native) and NES 2x (480 x 512),
+    // or turned for landscape play (480 x 432, 512 x 480).
     const bool panelOk = _state.iPanelType == BB_PANEL_METALIO_PLUS &&
         _state.native_width == 1216 && _state.native_height == 684 &&
         _state.panelDef.iLinePadding == 16 && _state.panelDef.bus_width == 8 &&
-        (rowRepeat == 2 || (rowRepeat == 3 && rect.w == 432 && rect.h == 480));
+        (rowRepeat == 2 || (rowRepeat == 3 && ((rect.w == 432 && rect.h == 480) || (rect.w == 480 && rect.h == 432))));
 #else
     // H752-01 (EPDiy V7 mapping): 960 x 540 native, 16 bytes of padding.
     const bool panelOk = _state.iPanelType == BB_PANEL_EPDIY_V7 &&
@@ -890,9 +891,9 @@ int FASTEPD::videoScan(const BB_RECT& rect, const uint8_t* source, uint8_t* hist
         _state.mode != BB_MODE_1BPP || _state.iFlags != BB_PANEL_FLAG_NONE ||
         rect.x < 0 || rect.y < 0 || rect.w <= 0 || rect.h <= 0 ||
         (rowRepeat < 1 || rowRepeat > 3) ||
-        (rowRepeat==2 && (_videoPulses!=6 || _videoSettledBoost || rect.w!=480 || rect.h!=512)) ||
+        (rowRepeat==2 && (_videoPulses!=6 || _videoSettledBoost || !((rect.w==480 && rect.h==512) || (rect.w==512 && rect.h==480)))) ||
         (rowRepeat!=2 && nesBanks) ||
-        (rect.x & 7) || (rect.w % 24) || (rect.h % rowRepeat) ||
+        (rect.x & 7) || (rect.w % (rowRepeat==2 ? 16 : 24)) || (rect.h % rowRepeat) ||  // NES rows: pairs of 8 pixels
         stride > FASTEPD_VIDEO_MAX_STRIDE ||
         rect.x + rect.w > _state.native_width || rect.y + rect.h > _state.native_height)
         return BBEP_ERROR_BAD_PARAMETER;

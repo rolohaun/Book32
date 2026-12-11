@@ -464,15 +464,10 @@ class FASTEPD
   protected:
     FASTEPDSTATE _state;
 #if FASTEPD_INKDECK_VIDEO
-#if defined(BOARD_METALIO_EINK4_PLUS)
-    // First bring-up: video4's serial transport, which steps rows from the
-    // task exactly as bbepWriteRow does. The queued ISR transport relies on
-    // IDF's i80 ISR calling back before it starts the next queued row; that
-    // is verified on the LILYGO's IDF only (setVideoQueued(true) to try it).
-    bool _videoQueued = false;
-#else
+    // Queued: the i80 ISR steps rows between queued DMA rows. On the Metalio
+    // (IDF 6.1) it was verified on hardware (2026-12-11): 28.3 ms a scan,
+    // against the serial transport's 37.2 ms, for 30 scans a second.
     bool _videoQueued = true;
-#endif
     bool _videoScanTail = false;
     uint8_t _videoPulses = 4;
     bool _videoSettledBoost = false;

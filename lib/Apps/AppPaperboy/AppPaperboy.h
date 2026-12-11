@@ -53,6 +53,12 @@ private:
     uint8_t *_rom = nullptr, *_latest = nullptr, *_snapshot = nullptr, *_workFrame = nullptr;
     uint8_t* _packedFrame = nullptr;
     uint8_t _gameRotation = 3;
+    // Metalio: how a game is shown (the pause screen stays portrait):
+    // 0 portrait, 1 landscape, 2 landscape the other way round.
+    uint8_t _orientation = 0;
+    uint8_t playRotation() const;
+    void restoreRotation();
+    void saveOrientation();
     bool _nesVideo = false;
     SemaphoreHandle_t _mutex = nullptr;
     SemaphoreHandle_t _frameMutex = nullptr;

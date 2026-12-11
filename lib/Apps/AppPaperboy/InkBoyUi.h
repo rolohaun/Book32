@@ -129,6 +129,32 @@ inline void smallButton(Adafruit_GFX& d,int cx,const char* text,int offset=0) {
     }
     slantedText(d,text,cx+SMALL_LABEL_DX,cy+SMALL_LABEL_DY);
 }
+#if defined(BOARD_METALIO_EINK4_PLUS)
+// Landscape (1200 x 668, for a gamepad): the game centered in its bezel, the
+// title on the left, how to pause on the right.
+inline void drawLandscape(Adafruit_GFX& d,InkSystem system,const char* systemName) {
+    const bool nes=system==INK_SYSTEM_NES;
+    const int gx=nes ? NesViewport::LX : GameViewport::LX, gy=nes ? NesViewport::LY : GameViewport::LY;
+    const int gw=nes ? NesViewport::W : GameViewport::W, gh=nes ? NesViewport::H : GameViewport::H;
+    const int bx=gx-28, by=gy-28, bw=gw+56, bh=gh+56;
+    for(int y=by;y<by+bh;++y) for(int x=bx;x<bx+bw;++x) {
+        if (!roundRectHit(x,y,bx,by,bw,bh,12)) continue;
+        if (x>=gx && x<gx+gw && y>=gy && y<gy+gh) continue;
+        d.drawPixel(x,y,gray(x,y,12));
+    }
+    d.drawRect(gx-1,gy-1,gw+2,gh+2,BLACK);
+    const int left=bx/2, right=(bx+bw+d.width())/2;
+    centeredText(d,"Inkade",left,290,&FreeSansBoldOblique18pt7b);
+    centeredText(d,systemName,left,345,nullptr,2);
+    centeredText(d,"Home on the",right,250,&FreeSansBold12pt7b);
+    centeredText(d,"gamepad pauses",right,282,&FreeSansBold12pt7b);
+    centeredText(d,"Or tap outside",right,350,nullptr,2);
+    centeredText(d,"the game",right,374,nullptr,2);
+    centeredText(d,"Tap the game to",right,430,nullptr,2);
+    centeredText(d,"clean the screen",right,454,nullptr,2);
+    d.setFont(nullptr); d.setTextSize(1); d.setTextWrap(true);
+}
+#endif
 inline void draw(Adafruit_GFX& d,InkSystem system=INK_SYSTEM_GB) {
     using namespace GameViewport;
     const bool nes=system==INK_SYSTEM_NES;

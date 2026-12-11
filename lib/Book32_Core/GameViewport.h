@@ -19,6 +19,7 @@ constexpr int WINDOW_ROWS = W, ROW_BYTES = H / 8;
 constexpr int PACKED_BYTES = WINDOW_ROWS * ROW_BYTES;
 // Native window origin for the two portrait rotations (Adafruit GFX mapping:
 // rotation 3 -> native (y, 479 - x); rotation 1 -> native (799 - y, x)).
+constexpr bool landscape(uint8_t rotation) { return rotation == 0 || rotation == 2; }  // never here
 constexpr int nativeX(uint8_t rotation) { return rotation == 3 ? Y : PANEL_W - Y - H; }
 constexpr int nativeY0(uint8_t rotation) { return rotation == 3 ? PANEL_H - X - W : X; }
 static_assert(X + W <= 480 && Y + H <= 800, "portrait layout");
@@ -81,8 +82,18 @@ constexpr int X = 22, Y = 72, W = SOURCE_W * SCALE, H = SOURCE_H * SCALE;
 constexpr int PANEL_W = LilygoLayout::CANVAS_W, PANEL_H = LilygoLayout::CANVAS_H, PITCH = PANEL_W / 8;
 constexpr int ROW_BYTES = H / 8;
 constexpr int PACKED_BYTES = SOURCE_W * ROW_BYTES;
-constexpr int nativeX(uint8_t rotation) { return rotation == 3 ? Y : PANEL_W - Y - H; }
-constexpr int nativeY(uint8_t rotation) { return rotation == 3 ? PANEL_H - X - W : X; }
+// Landscape (rotation 0 or 2, played with a gamepad): the same 480 x 432
+// window centered on the canvas. Packed rows are then the game's rows.
+constexpr int LX = (PANEL_W - W) / 2, LY = (PANEL_H - H) / 2;
+constexpr bool landscape(uint8_t rotation) { return rotation == 0 || rotation == 2; }
+constexpr int nativeX(uint8_t rotation) { return landscape(rotation) ? LX : rotation == 3 ? Y : PANEL_W - Y - H; }
+constexpr int nativeY(uint8_t rotation) { return landscape(rotation) ? LY : rotation == 3 ? PANEL_H - X - W : X; }
+// The window's native size, and its packed rows (each repeated SCALE times).
+constexpr int nativeW(uint8_t rotation) { return landscape(rotation) ? W : H; }
+constexpr int nativeH(uint8_t rotation) { return landscape(rotation) ? H : W; }
+constexpr int rows(uint8_t rotation) { return landscape(rotation) ? SOURCE_H : SOURCE_W; }
+constexpr int rowBytes(uint8_t rotation) { return nativeW(rotation) / 8; }
+static_assert((LX & 7) == 0 && rows(0) * rowBytes(0) == PACKED_BYTES, "landscape window");
 // 3x3 cells: 0, 1, 2 or 3 black horizontal stripes, preserving four shades
 // without checkerboard interpolation. Peanut-GB shade 0 is white, 3 is black.
 constexpr bool blackStripe(uint8_t shade, unsigned stripe) { return stripe < (shade & 3); }
@@ -112,26 +123,48 @@ inline void packRow(uint8_t* row, const uint8_t* shades, int nativeRow, uint8_t 
         *row++ = bits >> 16; *row++ = bits >> 8; *row++ = bits;
     }
 }
+// Landscape: native row `nativeRow` is a game row, its columns the game's.
+inline void packLandscapeRow(uint8_t* row, const uint8_t* shades, int nativeRow, uint8_t rotation) {
+    const int sy = rotation == 0 ? nativeRow : SOURCE_H - 1 - nativeRow;
+    const uint8_t forward[4] = {7, 3, 1, 0}, reverse[4] = {7, 6, 4, 0};
+    const uint8_t* stripe = rotation == 0 ? forward : reverse;
+    const uint8_t* line = shades + sy * SOURCE_W;
+    for (int col = 0; col < SOURCE_W; col += 8) {
+        uint32_t bits = 0;
+        for (int i = 0; i < 8; ++i) {
+            const int sx = rotation == 0 ? col + i : SOURCE_W - 1 - col - i;
+            bits = (bits << 3) | stripe[line[sx] & 3];
+        }
+        *row++ = bits >> 16; *row++ = bits >> 8; *row++ = bits;
+    }
+}
 inline void pack3x(uint8_t* packed, const uint8_t* shades, uint8_t rotation) {
-    if (!packed || !shades || (rotation != 1 && rotation != 3)) return;
+    if (!packed || !shades || rotation > 3) return;
+    if (landscape(rotation)) {
+        for (int row = 0; row < SOURCE_H; ++row)
+            packLandscapeRow(packed + row * rowBytes(rotation), shades, row, rotation);
+        return;
+    }
     for (int row = 0; row < SOURCE_W; ++row)
         packRow(packed + row * ROW_BYTES, shades, row, rotation);
 }
 inline void pack(uint8_t* packed, const uint8_t* shades, uint8_t rotation) { pack3x(packed, shades, rotation); }
 inline void blitPacked(uint8_t* canvas, const uint8_t* packed, uint8_t rotation) {
-    if (!canvas || !packed || (rotation != 1 && rotation != 3)) return;
-    for (int row = 0; row < SOURCE_W; ++row) for (int repeat = 0; repeat < SCALE; ++repeat)
+    if (!canvas || !packed || rotation > 3) return;
+    const int bytes = rowBytes(rotation);
+    for (int row = 0; row < rows(rotation); ++row) for (int repeat = 0; repeat < SCALE; ++repeat)
         memcpy(canvas + (nativeY(rotation) + row * SCALE + repeat) * PITCH + nativeX(rotation) / 8,
-               packed + row * ROW_BYTES, ROW_BYTES);
+               packed + row * bytes, bytes);
 }
 inline void blit3x(uint8_t* canvas, const uint8_t* shades, uint8_t rotation) {
-    if (!canvas || !shades || (rotation != 1 && rotation != 3)) return;
-    uint8_t row[ROW_BYTES];
-    for (int y = 0; y < SOURCE_W; ++y) {
-        packRow(row, shades, y, rotation);
+    if (!canvas || !shades || rotation > 3) return;
+    uint8_t row[W / 8];
+    for (int y = 0; y < rows(rotation); ++y) {
+        if (landscape(rotation)) packLandscapeRow(row, shades, y, rotation);
+        else packRow(row, shades, y, rotation);
         for (int repeat = 0; repeat < SCALE; ++repeat)
             memcpy(canvas + (nativeY(rotation) + y * SCALE + repeat) * PITCH + nativeX(rotation) / 8,
-                   row, ROW_BYTES);
+                   row, rowBytes(rotation));
     }
 }
 }

@@ -132,7 +132,8 @@ void DisplayMgr::setRotation(int rotation) {
 bool DisplayMgr::mapNativeTouchToScreen(uint16_t nativeX, uint16_t nativeY,
                                         uint16_t& screenX, uint16_t& screenY) const {
 #if BOOK32_PARALLEL_EPD
-    return LilygoLayout::mapTouch(nativeX, nativeY, _rotation, screenX, screenY);
+    // The drawing rotation: Inkade turns it to landscape while a game plays.
+    return LilygoLayout::mapTouch(nativeX, nativeY, display.getRotation(), screenX, screenY);
 #else
     // Native panel coordinates are 800x480. These transformations mirror
     // Adafruit_GFX's rotation mapping into Book32's 480x800 portrait space.

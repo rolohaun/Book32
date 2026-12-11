@@ -73,6 +73,12 @@ constexpr PauseLayout PAUSE = {20, 480, 125, 70, 240, 90, 70, 225, 370, 130,
                                650, 75, 750, 70, 850, 900, 280, 330, 460, 80, 225, 275, 350};
 #endif
 
+#if defined(BOARD_METALIO_EINK4_PLUS)
+// The game's orientation switch, at the foot of the pause screen.
+constexpr int ORIENT_Y = 1050, ORIENT_H = 84;
+constexpr const char* ORIENT_NAMES[3] = {"Portrait", "Landscape", "Landscape, flipped"};
+#endif
+
 #if INKADE_VIDEO_SCAN
 // LILYGO and Metalio: the frame-rate switch shares the Resume row (Metalio:
 // Resume 446 wide, the switch 170, its note below ends well above the slots).
@@ -178,11 +184,39 @@ void AppPaperboy::start() {
 // and drawing of 60) or 60 (smoother). The game runs at full speed either way.
 void AppPaperboy::loadFrameRate() {
     Preferences prefs;
-    _fpsCap30 = true;
+    _fpsCap30 = true; _orientation = 0;
     if (prefs.begin("inkade", true)) {
         _fpsCap30 = !prefs.getBool("fps60", false);
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        _orientation = prefs.getUChar("orient", 0) % 3;
+#endif
         prefs.end();
     }
+}
+
+void AppPaperboy::saveOrientation() {
+    Preferences prefs;
+    if (!prefs.begin("inkade", false)) return;
+    prefs.putUChar("orient", _orientation);
+    prefs.end();
+}
+
+// The drawing rotation while a game plays: the device's portrait one, or
+// landscape (Metalio, for a gamepad).
+uint8_t AppPaperboy::playRotation() const {
+    const uint8_t portrait = DisplayMgr::getInstance().getRotation();
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    if (_orientation == 1) return 0;
+    if (_orientation == 2) return 2;
+#endif
+    return portrait;
+}
+
+// Back to the device's own (portrait) rotation for menus.
+void AppPaperboy::restoreRotation() {
+    auto& d = DisplayMgr::getInstance().getDisplay();
+    const int portrait = DisplayMgr::getInstance().getRotation();
+    if (d.getRotation() != portrait) d.setRotation(portrait);
 }
 
 void AppPaperboy::saveFrameRate() {
@@ -216,6 +250,16 @@ void AppPaperboy::serialCommand(const char* line) {
         Serial.printf("Inkade: display capped at %s fps\n", _fpsCap30 ? "30" : "60");
         return;
     }
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Testing: the game's orientation (0 portrait, 1 landscape, 2 flipped),
+    // from the next resume.
+    if (sscanf(line, "orient %d", &n) == 1 && n >= 0 && n <= 2) {
+        _orientation = n; saveOrientation();
+        Serial.printf("Inkade: games shown %s\n", ORIENT_NAMES[_orientation]);
+        if (_paused) _redraw = true;
+        return;
+    }
+#endif
     // Testing: hold buttons (Inkade bits, hex) for some milliseconds.
     unsigned bits = 0, ms = 0;
     if (sscanf(line, "pad %x %u", &bits, &ms) == 2) {
@@ -480,6 +524,7 @@ void AppPaperboy::pauseGame() {
     SoundMgr::getInstance().tone(0);
     if (_task) xTaskNotifyGive(_task);
     DisplayMgr::getInstance().getDisplay().setGameMode(false);
+    restoreRotation();  // the pause screen is portrait
     xSemaphoreTake(_mutex, portMAX_DELAY); // Wait for a complete core frame.
     xSemaphoreGive(_mutex);
     stopAudio();  // after the last frame: nothing streams after this
@@ -491,6 +536,17 @@ void AppPaperboy::resumeGame() {
     auto& d = DisplayMgr::getInstance().getDisplay();
     _paused = false; _confirmation = 0;
     _redraw = false; _forceClean = true; _lastScanStarted = 0;
+    const uint8_t rotation = playRotation();
+    if (rotation != _gameRotation) {
+        // The shown picture is packed for one rotation: pack it again (the
+        // emulator is stopped), and drop a frame packed the old way.
+        xSemaphoreTake(_mutex, portMAX_DELAY);
+        _gameRotation = rotation;
+        if (_snapshotValid) packVideo(_snapshot);
+        _frameReady = false;
+        xSemaphoreGive(_mutex);
+    }
+    if (d.getRotation() != _gameRotation) d.setRotation(_gameRotation);
     paintGame(); d.refresh(false);
 #if INKADE_INKBOY_VIDEO
     d.setGameSettings(_display.video);
@@ -545,6 +601,7 @@ void AppPaperboy::stop() {
     stopAudio();  // also on the way to sleep (stopForSleep)
     _savePath = "";
     _paused = false; _confirmation = 0;
+    restoreRotation();
     GamepadMgr::getInstance().setRawMode(false);
 #if INKADE_INKBOY_VIDEO
     _screen = SCREEN_LIBRARY;
@@ -705,7 +762,7 @@ void AppPaperboy::openBook(const String& path) {
     xSemaphoreGive(_mutex);
     _failed = false; _frameReady = false;
     if (ok) {
-        _gameRotation = d.getRotation(); // Stable until gameplay stops.
+        _gameRotation = playRotation(); // Stable while playing (resumeGame sets it).
         _gamePeriodUs=inkConsolePeriod();
         memset(_snapshot, whiteFill(), packedBytes()); // NES shade 0 / GB bit 1 are white.
         _coreFault = false; _paused = false; _confirmation = 0;
@@ -778,6 +835,13 @@ void AppPaperboy::tap(uint16_t x, uint16_t y) {
                 _redraw = true;
             }
         } else if (inside(x,y,p.left,p.resumeY,RESUME_W,p.resumeH)) resumeGame();
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        else if (inside(x,y,p.left,ORIENT_Y,p.width,ORIENT_H)) {
+            _orientation = (_orientation + 1) % 3;
+            saveOrientation();
+            _redraw = true;
+        }
+#endif
 #if INKADE_VIDEO_SCAN
         else if (inside(x,y,FPS_BUTTON_X,p.resumeY,FPS_BUTTON_W,p.resumeH)) {
             _fpsCap30 = !_fpsCap30;
@@ -810,8 +874,15 @@ void AppPaperboy::tap(uint16_t x, uint16_t y) {
     if (_playing) {
         // A manual recovery for accumulated ghosting, without clearing the
         // touch controls or restarting emulation. Page/game taps aren't keys.
-        if (_nesVideo ? inside(x,y,NesViewport::X,NesViewport::Y,NesViewport::W,NesViewport::H) :
-                        inside(x,y,GameViewport::X,GameViewport::Y,GameViewport::W,GameViewport::H)) {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        const bool land = GameViewport::landscape(_gameRotation);
+        const int gx = _nesVideo ? (land ? NesViewport::LX : NesViewport::X) : (land ? GameViewport::LX : GameViewport::X);
+        const int gy = _nesVideo ? (land ? NesViewport::LY : NesViewport::Y) : (land ? GameViewport::LY : GameViewport::Y);
+#else
+        const int gx = _nesVideo ? NesViewport::X : GameViewport::X, gy = _nesVideo ? NesViewport::Y : GameViewport::Y;
+#endif
+        if (_nesVideo ? inside(x,y,gx,gy,NesViewport::W,NesViewport::H) :
+                        inside(x,y,gx,gy,GameViewport::W,GameViewport::H)) {
             _forceClean = true;
             return;
         }
@@ -877,9 +948,9 @@ void AppPaperboy::run(void* argument) {
         // Bound each work batch so stop/save can acquire the core lock promptly.
         // Catch-up executes every core frame; only presentation may skip frames.
 #if defined(BOARD_METALIO_EINK4_PLUS)
-        // A Metalio scan takes 37 ms, 2.24 Game Boy frames: with at most two
-        // per batch the game ran 10% slow (and its sound 10% low). Three keep
-        // up with the 59.7 fps clock (about 8 ms of work at most).
+        // A Metalio scan took 37 ms (2.24 Game Boy frames; 28 ms queued, at
+        // 30 scans a second): with at most two per batch the game ran 10% slow
+        // (and its sound 10% low). Three keep up with the 59.7 fps clock.
         constexpr uint32_t BATCH = 3;
 #else
         constexpr uint32_t BATCH = 2;
@@ -1035,6 +1106,13 @@ void AppPaperboy::paintGame() {
 #if !defined(BOARD_METALIO_EINK4_PLUS)  // there: the large panel below the game
     label(d, "< Pause / saves", 20, 24);
 #endif
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    if (GameViewport::landscape(d.getRotation())) {
+        label(d, "< Pause / saves", 20, 24);
+        InkBoyUi::drawLandscape(d, inkConsoleSystem(), inkConsoleName());
+        return;
+    }
+#endif
     label(d, inkConsoleName(), PAUSE.systemLabelX, 24, 1);
     InkBoyUi::draw(d,inkConsoleSystem());
 }
@@ -1073,6 +1151,9 @@ void AppPaperboy::paintPause() {
 #if INKADE_VIDEO_SCAN
         button(_fpsCap30 ? "30 fps" : "60 fps",FPS_BUTTON_X,p.resumeY,FPS_BUTTON_W,p.resumeH);
         label(d,_fpsCap30 ? "Saves battery" : "Smoother",FPS_BUTTON_X,p.resumeY+p.resumeH+8,InkBoyLibraryUi::SMALL_TEXT);
+#endif
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        button(String("Screen: ") + ORIENT_NAMES[_orientation],p.left,ORIENT_Y,p.width,ORIENT_H);
 #endif
         if (inkConsoleSystem() == INK_SYSTEM_ARDUBOY) {
             // The game keeps its own saves (its EEPROM, stored on the card).

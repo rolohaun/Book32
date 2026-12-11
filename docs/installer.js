@@ -53,6 +53,9 @@ const profiles = {
     // The images are built for this board (QIO flash): write them as they are.
     flashMode: 'keep',
     flashFreq: 'keep',
+    // esptool-js's hard reset only releases RTS, which left the S31 in the
+    // flasher: pulse it, as for the Sticky.
+    resetMode: 'atomic-rts',
     appRecordAddress: 0x10000 + 0x400000 - APP_RECORD_SIZE,
     apps: ['todo', 'klipper', 'inkade'],
     experimental: true,
@@ -266,7 +269,12 @@ async function restartDevice(profile, loader, port) {
   // together so GPIO0 stays released while EN is pulsed.
   await port.setSignals({ dataTerminalReady: false, requestToSend: true });
   await wait(150);
-  await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+  try {
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+  } catch (_) {
+    // A native-USB board (the Metalio) may already have dropped off the bus
+    // while restarting.
+  }
   await wait(350);
 }
 

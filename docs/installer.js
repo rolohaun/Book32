@@ -1,4 +1,7 @@
 const ESPTOOL_MODULE_URL = 'https://unpkg.com/esptool-js@0.6.1/bundle.js';
+// The ESP32-S31 (Metalio) needs esptool-js 0.7; the other boards keep the
+// version they were tested with.
+const ESPTOOL_S31_MODULE_URL = 'https://unpkg.com/esptool-js@0.7.1/bundle.js';
 const RELEASE_VERSION = '1.5.0';
 // Only USB serial chips found on ESP32 boards appear in the port picker:
 // Espressif native USB (Book32, LILYGO), WCH CH34x (the Sticky), Silicon
@@ -42,6 +45,23 @@ const profiles = {
     flashSize: '16MB',
     description: 'Experimental H752-01 / Pro Lite build with eReader, Todo, Klipper, Settings and Inkade for Game Boy, Game Boy Color and NES. No game audio. Not compatible with the older H752.',
     after: 'If it remains in download mode, press RESET. Open Settings for Wi-Fi and frontlight brightness. Upload your own legally obtained ROMs through the Game ROMs web tab, or copy them into /roms on a FAT32 MicroSD card. Use Save & exit before removing the card. Press BOOT to wake from sleep.'
+  },
+  metalio: {
+    version: RELEASE_VERSION,
+    chip: 'ESP32-S31',
+    esptool: ESPTOOL_S31_MODULE_URL,
+    // The images are built for this board (QIO flash): write them as they are.
+    flashMode: 'keep',
+    flashFreq: 'keep',
+    appRecordAddress: 0x10000 + 0x400000 - APP_RECORD_SIZE,
+    apps: ['todo', 'klipper', 'inkade'],
+    experimental: true,
+    detail: 'ESP32-S31 · GB / GBC / NES / Arduboy · gamepad and sound',
+    name: 'Metalio E-INK4 Plus — 4.7 inch',
+    manifest: `manifest-metalio-update-v${RELEASE_VERSION}.json`,
+    flashSize: '16MB',
+    description: 'Experimental build for the Pockeink Metalio E-INK4 Plus: eReader, Todo, Klipper, Settings and Inkade for Game Boy, Game Boy Color, NES and Arduboy, played with a Bluetooth LE gamepad, with sound through the speaker or Bluetooth earbuds. This replaces the stock firmware: back it up first if you may want it back.',
+    after: 'Open Settings for Wi-Fi, the front light, sound and the buttons. Pair a Bluetooth LE gamepad in Settings > Buttons, and earbuds in Settings > Light & Sound > Bluetooth audio. Upload your own legally obtained ROMs through the Game ROMs web tab, or copy them into /roms on a FAT32 MicroSD card.'
   }
 };
 
@@ -98,7 +118,7 @@ function selectDevice(profileId) {
   afterFlashing.textContent = profile.after;
   document.querySelector('#release-name').textContent = `InkDeck ${profile.version}`;
   document.querySelector('#release-status').textContent = profile.experimental ? 'Experimental preview' : 'Stable release';
-  document.querySelector('#release-detail').textContent = profile.experimental ? 'H752-01 only · GB / GBC / NES · October 8, 2026' : 'Firmware + web interface · October 8, 2026';
+  document.querySelector('#release-detail').textContent = profile.detail || (profile.experimental ? 'H752-01 only · GB / GBC / NES · October 8, 2026' : 'Firmware + web interface · October 8, 2026');
   flashButton.lastChild.textContent = ` Flash InkDeck ${profile.version}`;
   flashNote.textContent = profile.experimental ? 'Check your board revision before flashing. Back up its existing firmware/settings: this installs the InkDeck partition layout.' : "Chrome or Edge will ask you to choose the device's serial port.";
   flashButton.disabled = !setBrowserSupport();
@@ -151,8 +171,9 @@ async function loadFirmware(profile) {
 
   const manifest = await response.json();
   if (manifest.version !== profile.version) throw new Error('Firmware version mismatch. Reload the installer before flashing.');
-  const build = manifest.builds?.find((item) => item.chipFamily === 'ESP32-S3');
-  if (!build?.parts?.length) throw new Error('The selected firmware package does not contain an ESP32-S3 build.');
+  const chip = profile.chip || 'ESP32-S3';
+  const build = manifest.builds?.find((item) => item.chipFamily === chip);
+  if (!build?.parts?.length) throw new Error(`The selected firmware package does not contain an ${chip} build.`);
 
   const downloaded = [];
   for (let index = 0; index < build.parts.length; index += 1) {
@@ -221,7 +242,7 @@ function friendlyError(error) {
     return `Could not open the serial port. ${IS_LINUX ? LINUX_PORT_HELP : 'Close any other program using the port and try again.'} (${message})`;
   }
   if (/failed to connect|sync|timeout/i.test(message)) {
-    return `Could not connect to the ESP32-S3. Hold BOOT, tap RESET, release BOOT, and try again.${IS_LINUX ? ` ${LINUX_SYNC_HELP}` : ''} (${message})`;
+    return `Could not connect to the device. Hold BOOT, tap RESET, release BOOT, and try again.${IS_LINUX ? ` ${LINUX_SYNC_HELP}` : ''} (${message})`;
   }
   if (/fetch|download|http/i.test(message)) {
     return `Firmware download failed. Check your internet connection and try again. (${message})`;
@@ -273,7 +294,7 @@ async function flashSelectedDevice() {
   let transport;
   try {
     setStep('connect', 'running', 'Opening the selected serial port');
-    const { ESPLoader, Transport } = await import(ESPTOOL_MODULE_URL);
+    const { ESPLoader, Transport } = await import(profile.esptool || ESPTOOL_MODULE_URL);
     transport = new Transport(port, true);
     const terminal = {
       clean() {},
@@ -282,7 +303,10 @@ async function flashSelectedDevice() {
     };
     const loader = new ESPLoader({ transport, baudrate: 460800, terminal, debugLogging: false });
     const chip = await loader.main();
-    if (!chip.includes('ESP32-S3')) throw new Error(`This is ${chip}, but InkDeck requires an ESP32-S3.`);
+    const wanted = profile.chip || 'ESP32-S3';
+    // "ESP32-S3" is also the start of "ESP32-S31", so an S3 build refuses an S31.
+    const matches = chip.includes(wanted) && (wanted !== 'ESP32-S3' || !chip.includes('ESP32-S31'));
+    if (!matches) throw new Error(`This is ${chip}, but this InkDeck build needs an ${wanted}.`);
     setStep('connect', 'done', `Connected to ${chip}`);
     setProgress(8);
 
@@ -306,8 +330,8 @@ async function flashSelectedDevice() {
     await loader.writeFlash({
       fileArray: parts.map((part) => ({ data: part.data, address: part.address })),
       flashSize: profile.flashSize,
-      flashMode: 'dio',
-      flashFreq: '80m',
+      flashMode: profile.flashMode || 'dio',
+      flashFreq: profile.flashFreq || '80m',
       eraseAll: false,
       compress: true,
       reportProgress(fileIndex, written, total) {

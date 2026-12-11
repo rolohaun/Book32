@@ -1,6 +1,6 @@
 # InkDeck
 
-InkDeck is firmware for ESP32-S3 e-paper devices. It turns them into an
+InkDeck is firmware for ESP32-S3 and ESP32-S31 e-paper devices. It turns them into an
 eReader with a few everyday apps, managed from a web page on your local
 network.
 
@@ -14,9 +14,14 @@ Install it from your browser with the
 | Book32 (DIY build) | 7.5 inch, 800 × 480 | Three buttons | 10 MB internal |
 | Seeed Studio Sticky | 3.97 inch, 800 × 480 | Touch screen and three buttons | MicroSD, or 23 MB internal without a card |
 | LILYGO T5 E-Paper S3 Pro H752-01 / Pro Lite (experimental) | 4.7 inch, 960 × 540, frontlight | Touch screen and buttons | MicroSD, or internal without a card |
+| Metalio E-INK4 Plus (experimental) | 4.7 inch, 1216 × 684, warm/cool front light | Touch screen, three touch keys and four buttons | MicroSD, or internal without a card |
 
 The LILYGO build supports the H752-01 / Pro Lite revision only, not the older
 H752 board.
+
+The Metalio E-INK4 Plus is sold by Pockeink:
+[get one here](https://pockeink.com/?ref=ROLOHAUN) and use code
+**Rolohaun10** for 10% off. Installing InkDeck replaces its stock firmware.
 
 **Raspberry Pi:** [InkDeck for Raspberry Pi](pi/README.md) (formerly PiBook)
 is a separate Python edition for a Raspberry Pi Zero 2 W with the Waveshare
@@ -26,10 +31,12 @@ not updated with the ESP32 releases.
 ## Features
 
 - **eReader** for EPUB books, with illustrations, cover thumbnails and saved
-  reading position. On the Sticky and LILYGO it also shows **PDFs and manga or
-  comics (CBZ)**, with pinch to zoom.
-- **Inkade** game player (Sticky and LILYGO): Game Boy and Game Boy Color on
-  both, plus NES on the LILYGO. No games are included.
+  reading position. On the Sticky, LILYGO and Metalio it also shows **PDFs and
+  manga or comics (CBZ)**, with pinch to zoom.
+- **Inkade** game player (Sticky, LILYGO and Metalio): Game Boy, Game Boy
+  Color and Arduboy on all three, plus NES on the LILYGO and Metalio. On the
+  Metalio, games play with a Bluetooth gamepad and have sound, through the
+  speaker or Bluetooth earbuds. No games are included.
 - **Klipper monitor** for 3D printers on your network.
 - **Todo list.**
 - **Web interface** for uploading books and games, changing settings and
@@ -53,7 +60,7 @@ it.
 
 ## First start
 
-**Sticky and LILYGO:** tap the **Wi-Fi** icon, pick your network, type its
+**Sticky, LILYGO and Metalio:** tap the **Wi-Fi** icon, pick your network, type its
 password on the on-screen keyboard and tap **Connect**.
 
 **Book32:** connect a phone or computer to the `InkDeck-Setup` Wi-Fi network.
@@ -89,14 +96,26 @@ settings.
 - The front and side buttons switch the frontlight on and off. Either can be
   set to Home or Back in Settings.
 
+**Metalio E-INK4 Plus**
+
+- Tap an icon or a book to open it. While reading, tap the left or right third
+  of the page to turn back or forward.
+- The round key and the two touch bars below the screen, and the side buttons,
+  each do what you choose under **Settings > Buttons** (Home, Back, page
+  turns, front light, volume and more). By default the volume buttons change
+  the volume.
+- In Inkade, play with a Bluetooth gamepad; tap outside the game to pause.
+- **Settings > Light & Sound > Bluetooth audio** pairs Bluetooth earbuds. With
+  earbuds connected, game sound goes to them; otherwise to the speaker.
+
 **Bluetooth gamepad (all devices)**
 
 Pair a Bluetooth LE gamepad under **Settings** on the device or in the web
 interface. Put the gamepad in its BLE pairing mode first. Gamepads that only
-use Classic Bluetooth cannot connect, because the ESP32-S3 does not support
-it. The 8BitDo Ultimate 2C Wireless works in its Bluetooth mode.
+use Classic Bluetooth cannot connect: the ESP32-S3 does not support it, and
+InkDeck uses only Bluetooth LE on the Metalio's ESP32-S31. The 8BitDo Ultimate 2C Wireless works in its Bluetooth mode.
 
-**PDFs and manga (Sticky and LILYGO)**
+**PDFs and manga (Sticky, LILYGO and Metalio)**
 
 Upload a PDF, CBZ or ZIP of page images in the web interface. Your browser
 turns it into pages sized for the device before uploading, so any PDF works,
@@ -118,7 +137,8 @@ pages are plain JPEG or PNG.
 
 ## Games (Inkade)
 
-Upload `.gb` and `.gbc` games (and `.nes` on the LILYGO) from the web
+Upload `.gb`, `.gbc` and Arduboy `.hex` games (and `.nes` on the LILYGO and
+Metalio) from the web
 interface, or copy them to the `/roms` folder on the MicroSD card. Games need a
 MicroSD card. They save automatically when you leave them, and you can also use
 save slots.

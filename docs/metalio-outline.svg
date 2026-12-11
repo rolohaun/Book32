@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 280" fill="none" stroke="#3fb996" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Metalio E-INK4 Plus: portrait body, screen, round key and two touch bars below, three keys on the right -->
+  <rect x="166" y="12" width="148" height="256" rx="14"/>
+  <rect x="176" y="24" width="128" height="208" rx="3" stroke-width="2" opacity=".65"/>
+  <g fill="#f39a2b" stroke="none">
+    <rect x="313" y="52" width="5" height="40" rx="2.5"/>
+    <rect x="313" y="98" width="5" height="40" rx="2.5"/>
+    <rect x="313" y="166" width="5" height="24" rx="2.5"/>
+    <circle cx="183" cy="251" r="7"/>
+  </g>
+  <rect x="238" y="246" width="30" height="10" rx="5" stroke-width="2"/>
+  <rect x="274" y="246" width="30" height="10" rx="5" stroke-width="2"/>
+  <!-- Home screen: status bar, clock, three rows of tiles -->
+  <g stroke-width="2" opacity=".6">
+    <path d="M184 32h12m48 0h12"/>
+    <path d="M186 44v26m10-26c8 0 8 26 0 26-8 0-8-26 0-26zm-12 34h40m-28 6c8 0 8 26 0 26-8 0-8-26 0-26zm12 0v26"/>
+    <path d="M246 84h44m-30 8h30m-16 8h16"/>
+  </g>
+  <g stroke-width="2" opacity=".6">
+    <path d="M184 128h50l-10 28h-40z" fill="#3fb996" fill-opacity=".35"/>
+    <path d="M240 128h56v28h-66z"/>
+    <path d="M184 162h40l10 28h-50z"/>
+    <path d="M230 162h66v28h-56z" fill="#3fb996" fill-opacity=".35"/>
+    <path d="M184 196h50l-10 28h-40z" fill="#3fb996" fill-opacity=".35"/>
+    <path d="M240 196h56v28h-66z"/>
+  </g>
+</svg>

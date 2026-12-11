@@ -22,6 +22,9 @@ if (-not (Test-Path $Python)) {
 }
 $env:PLATFORMIO_CORE_DIR = $CoreDir
 Set-Location (Split-Path $PSScriptRoot -Parent)
+# Its own build folder: PlatformIO 6.1 (the other boards) and 6.2 each wipe a
+# build folder the other one used last.
+$env:PLATFORMIO_BUILD_DIR = Join-Path (Get-Location) ".pio\build-s31"
 $pioArgs = @("-m", "platformio", "run", "-e", "metalio_eink4_plus")
 if ($Target) { $pioArgs += @("-t", $Target) }
 if ($Port) { $pioArgs += @("--upload-port", $Port) }

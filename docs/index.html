@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0d1117">
   <title>Install InkDeck</title>
-  <meta name="description" content="Install InkDeck on Book32, Seeed Studio Sticky, or LILYGO T5 S3 Pro H752-01 directly from Chrome or Edge.">
+  <meta name="description" content="Install InkDeck on Book32, Seeed Studio Sticky, LILYGO T5 S3 Pro H752-01, or Metalio E-INK4 Plus directly from Chrome or Edge.">
   <link rel="icon" href="assets/book32-reader.png">
-  <link rel="stylesheet" href="installer.css?v=1.5.0">
+  <link rel="stylesheet" href="installer.css?v=1.5.0-metalio">
 </head>
 <body>
   <header class="site-header">
@@ -74,7 +74,19 @@
               <small>H752-01 only · 960 × 540<br>Experimental · includes Inkade</small>
             </span>
           </button>
+          <button class="choice-card device-card" type="button" data-profile="metalio" aria-pressed="false">
+            <span class="card-check" aria-hidden="true">✓</span>
+            <span class="device-art" aria-hidden="true">
+              <img src="metalio-outline.svg?v=1" alt="" width="174" height="114" loading="lazy">
+            </span>
+            <span class="card-copy">
+              <strong>Metalio E-INK4 Plus</strong>
+              <span>4.7-inch touch e-paper · ESP32-S31</span>
+              <small>Touch + 7 buttons · 1216 × 684<br>Experimental · Inkade with gamepad and sound</small>
+            </span>
+          </button>
         </div>
+        <p class="device-buy">Need a Metalio E-INK4 Plus? <a href="https://pockeink.com/?ref=ROLOHAUN" target="_blank" rel="noopener">Get one from Pockeink</a> and use code <strong>Rolohaun10</strong> for 10% off.</p>
       </section>
 
       <section class="flow-step" aria-labelledby="firmware-title">
@@ -230,6 +242,6 @@
     <a href="https://github.com/rolohaun/Book32/issues">Report a problem</a>
   </footer>
 
-  <script type="module" src="installer.js?v=1.5.0"></script>
+  <script type="module" src="installer.js?v=1.5.0-metalio"></script>
 </body>
 </html>

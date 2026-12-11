@@ -1,0 +1,22 @@
+{
+    "name":  "InkDeck for Metalio E-INK4 Plus (experimental)",
+    "version":  "1.5.0",
+    "new_install_prompt_erase":  true,
+    "new_install_improv_wait_time":  0,
+    "builds":  [
+                   {
+                       "chipFamily":  "ESP32-S31",
+                       "parts":  [
+                                     {
+                                         "offset":  0,
+                                         "path":  "firmware/inkdeck-metalio-factory-v1.5.0.bin"
+                                     },
+                                     {
+                                         "offset":  8454144,
+                                         "path":  "firmware/inkdeck-metalio-littlefs-v1.5.0.bin"
+                                     }
+                                 ],
+                       "improv":  false
+                   }
+               ]
+}

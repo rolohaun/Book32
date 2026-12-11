@@ -5,6 +5,22 @@ S3 Pro H752-01 / Pro Lite. Install with the matching device card in the
 [browser flasher](https://rolohaun.github.io/Book32/), or update from the
 device.
 
+## New device: Metalio E-INK4 Plus (experimental)
+
+InkDeck now installs on the Pockeink **Metalio E-INK4 Plus** (ESP32-S31, 4.7
+inch, 1216 × 684, warm/cool front light) from its own card in the
+[browser flasher](https://rolohaun.github.io/Book32/). It has the eReader,
+Todo, Klipper, Settings and Inkade (Game Boy, Game Boy Color, NES and Arduboy),
+played with a Bluetooth LE gamepad, with sound through the speaker or through
+Bluetooth earbuds paired under Settings > Light & Sound > Bluetooth audio. The
+touch keys and side buttons are set under Settings > Buttons; the volume
+buttons change the volume. Installing replaces the stock firmware. Known
+issue: after a long game, the screen can show a faint dark ghost until the
+next refreshes.
+
+Get one from [Pockeink](https://pockeink.com/?ref=ROLOHAUN) with code
+**Rolohaun10** for 10% off.
+
 ## New
 
 - **Reading text at any size, 18 to 80 pixels.** Open Sans is now drawn on the

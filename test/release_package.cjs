@@ -10,7 +10,9 @@ const version = '1.5.0';
 const targets = {
   book32: ['seeed_xiao_esp32s3', 'firmware', 'littlefs', 0x510000, 16],
   sticky: ['seeed_reterminal_sticky', 'book32-sticky-firmware', 'book32-sticky-littlefs', 0x810000, 32],
-  lilygo: ['lilygo_t5s3_pro', 'inkdeck-lilygo-firmware', 'inkdeck-lilygo-littlefs', 0x810000, 16]
+  lilygo: ['lilygo_t5s3_pro', 'inkdeck-lilygo-firmware', 'inkdeck-lilygo-littlefs', 0x810000, 16],
+  // The ESP32-S31's bootloader sits at 0x2000.
+  metalio: ['metalio_eink4_plus', 'inkdeck-metalio-firmware', 'inkdeck-metalio-littlefs', 0x810000, 16, 0x2000]
 };
 function element() {
   const classes = new Set();
@@ -36,7 +38,10 @@ const context = vm.createContext({URL,URLSearchParams,Uint8Array,console,setTime
 vm.runInContext(fs.readFileSync(path.join(docs,'installer.js'),'utf8'), context);
 const hash = buffer => crypto.createHash('sha256').update(buffer).digest('hex');
 (async()=>{
-  for (const [id,[env,app,web,fsOffset,flashMB]] of Object.entries(targets)) {
+  // ONLY=metalio,lilygo checks just those devices (their builds must be present).
+  const only = process.env.ONLY ? process.env.ONLY.split(',') : null;
+  for (const [id,[env,app,web,fsOffset,flashMB,bootOffset=0]] of Object.entries(targets)) {
+    if (only && !only.includes(id)) continue;
     vm.runInContext(`selectDevice('${id}')`,context);
     assert.equal(elements.get('#release-name').textContent,`InkDeck ${version}`);
     assert.equal(elements.get('#flash-button').disabled,false);
@@ -47,7 +52,7 @@ const hash = buffer => crypto.createHash('sha256').update(buffer).digest('hex');
     const manifest = JSON.parse(fs.readFileSync(path.join(docs,profile.manifest)));
     assert.equal(manifest.version,version);
     const loaded = await vm.runInContext(`loadFirmware(profiles.${id})`,context);
-    assert.deepEqual(Array.from(loaded,p=>p.address),[0,0x8000,0xe000,0x10000,fsOffset]);
+    assert.deepEqual(Array.from(loaded,p=>p.address),[bootOffset,0x8000,0xe000,0x10000,fsOffset]);
     for(let i=0;i<loaded.length;i++) {
       assert(loaded[i].data.length>0);
       assert(loaded[i].address+loaded[i].data.length <= (loaded[i+1]?.address ?? flashMB*1024*1024));
@@ -64,7 +69,8 @@ const hash = buffer => crypto.createHash('sha256').update(buffer).digest('hex');
     assert(loaded[3].data.length<=appPartition.size);
     for (const [name,part,buildFile] of [[app,loaded[3],'firmware.bin'],[web,loaded[4],'littlefs.bin']]) {
       const expected=hash(part.data);
-      assert.equal(hash(fs.readFileSync(path.join(root,'.pio','build',env,buildFile))),expected);
+      // The Metalio (ESP32-S31) builds into .pio/build-s31 (tools/build_metalio.ps1).
+      assert.equal(hash(fs.readFileSync(path.join(root,'.pio',id==='metalio'?'build-s31':'build',env,buildFile))),expected);
       assert.equal(hash(fs.readFileSync(path.join(root,`${name}.bin`))),expected);
       assert.equal(hash(fs.readFileSync(path.join(docs,'firmware',`${name}.bin`))),expected);
     }
@@ -77,7 +83,7 @@ const hash = buffer => crypto.createHash('sha256').update(buffer).digest('hex');
     assert.equal(factory.builds[0].parts[1].offset,fsOffset);
     assert(!merged.includes(Buffer.from('Copyright Karl Stenerud.  All rights reserved.')));
     assert(!merged.includes(Buffer.from('ClownMDEmu / Genesis')));
-    if(id==='lilygo') {
+    if(id==='lilygo' || id==='metalio') {
       assert(merged.includes(Buffer.from('CrankBoy / GBC')));
       assert(merged.includes(Buffer.from('Nofrendo / NES')));
     }

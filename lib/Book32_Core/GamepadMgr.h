@@ -44,6 +44,8 @@ public:
     // Saves the pad and connects to it (now and after every restart).
     void pair(const String& address, uint8_t addressType, const String& name);
     void forget();
+    // Try the saved pad now and quickly again (a game is about to start).
+    void reconnectSoon();
 
     State state() const { return _state.load(); }
     const char* stateName() const;

@@ -45,6 +45,11 @@ bool GamepadMgr::wifiMode(uint8_t mode) {
 
 namespace {
 constexpr uint32_t RECONNECT_MS = 4000;
+// A saved pad that stays away (switched off): after a minute of attempts,
+// try every 15 s, so the radio is not listening all the time. Opening
+// Inkade, pairing, or the pad connecting starts the quick tries again.
+constexpr uint32_t RECONNECT_SLOW_AFTER_MS = 60000;
+constexpr uint32_t RECONNECT_SLOW_MS = 15000;
 constexpr unsigned long REPEAT_DELAY_MS = 400, REPEAT_MS = 150;
 constexpr const char* PREFS = "gamepad";
 // The S31's RISC-V core and the core BLE library's std::function / shared_ptr
@@ -166,6 +171,7 @@ void GamepadMgr::pair(const String& address, uint8_t addressType, const String& 
 }
 
 void GamepadMgr::forget() { _forgetRequested = true; }
+void GamepadMgr::reconnectSoon() { if (_state != CONNECTED) _connectRequested = true; }
 
 bool GamepadMgr::loadSaved(String& address, uint8_t& type) {
     Preferences prefs;
@@ -292,6 +298,7 @@ void GamepadMgr::taskEntry(void* self) {
 
 void GamepadMgr::task() {
     uint32_t lastAttempt = 0;
+    uint32_t missingSince = millis();  // when the pad was last connected (or asked for)
     if (hasSaved()) _connectRequested = true;
     while (!_stopping) {
         if (_forgetRequested.exchange(false)) {
@@ -317,8 +324,11 @@ void GamepadMgr::task() {
             Serial.printf("Gamepad: scan done, %u device(s)\n", unsigned(found().size()));
         }
         const bool connected = radioConnected() && _state == CONNECTED;
-        if (!connected && hasSaved() &&
-            (_connectRequested.exchange(false) || millis() - lastAttempt > RECONNECT_MS)) {
+        if (connected) missingSince = millis();
+        const bool requested = !connected && _connectRequested.exchange(false);
+        if (requested) missingSince = millis();
+        const uint32_t retryMs = millis() - missingSince > RECONNECT_SLOW_AFTER_MS ? RECONNECT_SLOW_MS : RECONNECT_MS;
+        if (!connected && hasSaved() && (requested || millis() - lastAttempt > retryMs)) {
             lastAttempt = millis();
             connectSaved();
             lastAttempt = millis();
@@ -406,6 +416,7 @@ std::vector<GamepadMgr::Found> GamepadMgr::found() { return {}; }
 void GamepadMgr::onFound(const Found&) {}
 void GamepadMgr::pair(const String&, uint8_t, const String&) {}
 void GamepadMgr::forget() {}
+void GamepadMgr::reconnectSoon() {}
 void GamepadMgr::onReport(uint8_t, const uint8_t*, size_t) {}
 void GamepadMgr::onNotify(uint16_t, const uint8_t*, size_t) {}
 HidGamepad::Keys GamepadMgr::keys() { return HidGamepad::Keys(); }

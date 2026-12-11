@@ -127,6 +127,7 @@ bool writeStateFile(const String& path, const uint8_t* data, size_t bytes) {
 }
 
 void AppPaperboy::start() {
+    GamepadMgr::getInstance().reconnectSoon();  // the pad may have been off a while
     _storageOwned = RomStorage::acquire(RomStorage::Game);
     if (!_storageOwned) {
         _roms.clear(); _filtered.clear(); _systemMask=0; _message = "Upload busy. Go back and try again."; _redraw = true;

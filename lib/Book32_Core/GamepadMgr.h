@@ -8,9 +8,11 @@
 #include <freertos/semphr.h>
 #include "HidGamepad.h"
 
-// Bluetooth LE gamepads (HID over GATT) on every InkDeck board. The ESP32-S3
-// and S31 have Bluetooth LE only, so a pad must offer a BLE mode (Classic-only pads,
-// such as many in "Switch" or older Android modes, cannot connect).
+// Bluetooth LE gamepads (HID over GATT) on every InkDeck board. A pad must
+// offer a BLE mode: Classic-only pads (many in "Xbox Wireless Controller",
+// "Switch" or older Android modes) cannot connect. The Metalio's ESP32-S31 has
+// Bluetooth Classic hardware, but its dual-mode stack and Wi-Fi do not fit in
+// internal RAM together, so InkDeck stays LE-only there too.
 //
 // The radio starts only when a pad is saved or a scan is requested. A saved
 // pad reconnects automatically in the background. Menus get Next / Previous /
@@ -105,6 +107,9 @@ private:
     bool radioBegin();
     void radioEnd();
     void radioScan(uint32_t seconds);  // blocking
+    // A short, low-duty passive scan: is the saved pad (or any pad-like device)
+    // advertising? Backends that can't tell answer true.
+    bool radioPadNearby(const String& address, uint32_t ms);
     bool radioConnected();
     void radioDisconnect();
     void radioDeleteBond(const String& address);

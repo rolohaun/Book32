@@ -82,6 +82,8 @@ void GamepadMgr::radioScan(uint32_t seconds) {
     scanner->clearResults();
 }
 
+bool GamepadMgr::radioPadNearby(const String&, uint32_t) { return true; }  // connect without looking, as before
+
 bool GamepadMgr::radioConnected() { return client && client->isConnected(); }
 
 void GamepadMgr::radioDisconnect() {

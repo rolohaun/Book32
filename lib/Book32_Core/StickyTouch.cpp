@@ -7,6 +7,7 @@
 #include <Wire.h>
 
 #if defined(BOARD_METALIO_EINK4_PLUS)
+#include "MetalioBoard.h"
 // Metalio E-INK4 Plus: FT6336U at 0x38 on the shared bus, polled (it sends the
 // same 0x02 point frame as the CST816S). Its reset is on the expander and is
 // released by MetalioBoard::begin(). The digitizer is portrait (684 x 1216 raw)
@@ -59,6 +60,7 @@ void StickyTouch::stop() {
 
 bool StickyTouch::readRegister(uint16_t reg, uint8_t* data, uint8_t length) {
     if (!_address) return false;
+    MetalioBusLock lock;  // the loop uses this bus too: see MetalioBoard.h
     Wire.beginTransmission(_address);
     Wire.write(static_cast<uint8_t>(reg));
     if (Wire.endTransmission(false) != 0) return false;
@@ -72,6 +74,7 @@ bool StickyTouch::readRegister(uint16_t reg, uint8_t* data, uint8_t length) {
 
 bool StickyTouch::writeRegister(uint16_t reg, uint8_t value) {
     if (!_address) return false;
+    MetalioBusLock lock;  // the loop uses this bus too: see MetalioBoard.h
     Wire.beginTransmission(_address);
     Wire.write(static_cast<uint8_t>(reg));
     Wire.write(value);

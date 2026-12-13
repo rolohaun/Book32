@@ -259,13 +259,15 @@ void LilygoDisplay::clearScreen(uint8_t value) {
     refresh(false);
 }
 
-void LilygoDisplay::setGameMode(bool active) {
+void LilygoDisplay::setGameMode(bool active, bool countAsPlay) {
 #if !BOOK32_HAS_INKBOY
     _gaming = false;  // no Inkade video on this board
     (void)active;
+    (void)countAsPlay;
     return;
 #endif
     stopVideo();
+    if (!countAsPlay) _videoMs = 0;
     if (!active) {
         free(_videoHistory); _videoHistory = nullptr;
         for(auto& bank:_nesHistoryBanks){free(bank);bank=nullptr;}
@@ -485,6 +487,88 @@ bool LilygoDisplay::refreshGame(bool clean, bool smooth) {
         checkResult(_panel.partialUpdate(true, rect.y, rect.y + rect.h - 1));
     }
     return _ready;
+#endif
+}
+
+bool LilygoDisplay::refreshStream(const uint8_t* packed, bool clean) {
+#if !(defined(BOARD_METALIO_EINK4_PLUS) && INKADE_VIDEO_SCAN)
+    (void)packed; (void)clean;
+    return false;
+#else
+    if (!_ready || !_gaming || !packed || !getBuffer() || !_panel.currentBuffer()) return false;
+    BB_RECT rect = {LilygoLayout::INSET, LilygoLayout::INSET, LilygoLayout::CANVAS_W, LilygoLayout::CANVAS_H};  // fullUpdate takes it non-const
+    if (_videoAvailable && !_videoHistory) {
+        // 4 bits a pixel: ~400 KB. PSRAM, as Inkade's: internal RAM is for the radio.
+        _videoHistory = (uint8_t*)ps_malloc((rect.w / 2) * rect.h);
+        if (!_videoHistory) return false;
+        clean = true;
+    }
+    if (clean || !_videoAvailable) {
+        stopVideo();
+        if (!_ready) return false;
+        memcpy(getBuffer(), packed, LilygoLayout::PITCH * LilygoLayout::CANVAS_H);
+        copyRegion(rect);
+        if (!_videoAvailable) {
+            // No video scan on this panel (or its self-test failed): a partial update a frame.
+            checkResult(_panel.partialUpdate(true, rect.y, rect.y + rect.h - 1));
+            return _ready;
+        }
+        checkResult(_panel.fullUpdate(CLEAR_SLOW, true, &rect));
+        if (!_ready) return false;
+        _videoReset = true;
+    }
+    if (!_videoRunning) _videoStartedAt = millis();
+    _videoRunning = true;
+    const int result = _panel.videoScan(rect, packed, _videoHistory, _videoReset, 1, false);
+    if (result == BBEP_ERROR_BAD_PARAMETER) {
+        // Rejected before the panel was touched (e.g. FastEPD without the
+        // whole-canvas rect): fall back to partial updates.
+        Serial.println("Stream video scan rejected its parameters; using partial updates");
+        _videoRunning = false;
+        _videoAvailable = false;
+        return refreshStream(packed, false);
+    }
+    checkResult(result);  // transport faults were already powered down (fail closed)
+    _videoReset = false;
+    return _ready;
+#endif
+}
+
+bool LilygoDisplay::beginStreamOnShown() {
+#if !(defined(BOARD_METALIO_EINK4_PLUS) && INKADE_VIDEO_SCAN)
+    return false;
+#else
+    if (!_ready || !_gaming || !_videoAvailable || _forceFull) return false;
+    if (!_videoHistory) {
+        _videoHistory = (uint8_t*)ps_malloc((LilygoLayout::CANVAS_W / 2) * LilygoLayout::CANVAS_H);
+        if (!_videoHistory) return false;
+    }
+    stopVideo();  // the history restarts from the shown (settled) canvas
+    return _ready;
+#endif
+}
+
+void LilygoDisplay::setStreamPulses(uint8_t pulses) {
+#if defined(BOARD_METALIO_EINK4_PLUS) && INKADE_VIDEO_SCAN
+    if (_gaming) _panel.setVideoPulses(pulses, false);
+#else
+    (void)pulses;
+#endif
+}
+
+void LilygoDisplay::adoptCanvasAsShown() {
+    if (!_ready || !getBuffer() || !_panel.currentBuffer()) return;
+    copyCanvas(getBuffer());
+    _panel.backupPlane();  // the previous image = the current one
+    _forceFull = false;
+}
+
+void LilygoDisplay::pauseStream(bool powerDown) {
+#if defined(BOARD_METALIO_EINK4_PLUS) && INKADE_VIDEO_SCAN
+    if (_videoRunning && _ready) checkResult(_panel.videoNeutral());
+    if (_videoRunning) _videoMs += millis() - _videoStartedAt;
+    _videoRunning = false;  // _videoReset stays false: the history still matches the panel
+    if (_ready && powerDown) _panel.einkPower(0);
 #endif
 }
 

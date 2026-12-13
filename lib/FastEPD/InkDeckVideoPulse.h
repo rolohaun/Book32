@@ -39,7 +39,18 @@ inline void buildRow(uint8_t* output, const uint8_t* source, uint8_t* history,
 // one 1024-entry table. History storage stays unchanged at two pixels per byte.
 struct PackedLut {
     uint16_t entries[1024];
+    // The four history bytes of eight pixels all settled at incoming byte i's
+    // colours (as the reset writes them). Such pixels stay put and drive
+    // nothing whatever the profile, so buildSpan skips them: a still picture
+    // costs a read of its history instead of four lookups and a write.
+    uint32_t settled[256];
     explicit PackedLut(uint8_t pulses = 4, bool settledBoost = false) {
+        for (int i = 0; i < 256; ++i) {
+            uint32_t word = 0;
+            for (int pair = 0; pair < 4; ++pair)
+                word |= uint32_t(((i >> (7 - pair*2)) & 1) | (((i >> (6 - pair*2)) & 1) << 4)) << (8 * pair);
+            settled[i] = word;
+        }
         for (int colors=0; colors<4; ++colors) for (int states=0; states<256; ++states) {
             const bool first=(colors&2)!=0, second=(colors&1)!=0;
             entries[(colors<<8)|states] = next(states&15,first,pulses,settledBoost) |
@@ -69,6 +80,12 @@ struct PackedLut {
                    int sourceBytes, bool resetHistory) const {
         for (int i = 0; i < sourceBytes; ++i, history += 4, output += 2) {
             const uint8_t incoming = source[i];
+            uint32_t current;
+            memcpy(&current, history, 4);
+            if (!resetHistory && current == settled[incoming]) {
+                output[0] = output[1] = 0;
+                continue;
+            }
             if (resetHistory) {
                 for (int pair = 0; pair < 4; ++pair)
                     history[pair] = ((incoming >> (7 - pair*2)) & 1) |

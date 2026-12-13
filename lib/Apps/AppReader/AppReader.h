@@ -55,6 +55,7 @@ public:
     // from the main loop; re-paginates the current page from the saved position.
     void applyFontSize(int px) override;
     void applyFontFamily(bool useOpenSans) override;
+    void applyPageTurn(uint8_t style) override;
 
 private:
     ReaderState _state;

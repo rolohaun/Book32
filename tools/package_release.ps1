@@ -16,7 +16,7 @@ $profiles = @(
     @{ Env='seeed_xiao_esp32s3'; Prefix='book32'; App='firmware'; FS='littlefs'; Manifest='manifest'; Name='InkDeck for Book32'; Offset=5308416; Flash='16MB' },
     @{ Env='seeed_reterminal_sticky'; Prefix='book32-sticky'; App='book32-sticky-firmware'; FS='book32-sticky-littlefs'; Manifest='manifest-sticky'; Name='InkDeck for Seeed Studio Sticky'; Offset=8454144; Flash='32MB' },
     @{ Env='lilygo_t5s3_pro'; Prefix='inkdeck-lilygo'; App='inkdeck-lilygo-firmware'; FS='inkdeck-lilygo-littlefs'; Manifest='manifest-lilygo'; Name='InkDeck for LILYGO T5 S3 Pro H752-01 (experimental)'; Offset=8454144; Flash='16MB' },
-    @{ Env='metalio_eink4_plus'; Prefix='inkdeck-metalio'; App='inkdeck-metalio-firmware'; FS='inkdeck-metalio-littlefs'; Manifest='manifest-metalio'; Name='InkDeck for Metalio E-INK4 Plus (experimental)'; Offset=8454144; Flash='16MB'; Chip='esp32s31'; Family='ESP32-S31'; Boot=0x2000; Mode='qio' }
+    @{ Env='metalio_eink4_plus'; Prefix='inkdeck-metalio'; App='inkdeck-metalio-firmware'; FS='inkdeck-metalio-littlefs'; Manifest='manifest-metalio'; Name='InkDeck for Metalio E-INK4 Plus'; Offset=8454144; Flash='16MB'; Chip='esp32s31'; Family='ESP32-S31'; Boot=0x2000; Mode='qio' }
 )
 foreach ($profile in $profiles) {
     if ($Target -ne 'all' -and $Target -ne $profile.Prefix) { continue }

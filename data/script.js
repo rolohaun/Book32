@@ -52,6 +52,11 @@ function showMetalioWarmth() {
     document.getElementById('metalio-warmth-label').textContent =
         w <= 20 ? `Cool (${w}%)` : w >= 80 ? `Warm (${w}%)` : w === 50 ? 'Neutral (50%)' : `${w < 50 ? 'Cooler' : 'Warmer'} (${w}%)`;
 }
+const METALIO_VIBRATION = ['Off', 'Light', 'Medium', 'Strong'];
+function showMetalioVibration() {
+    document.getElementById('metalio-vibrate-label').textContent =
+        METALIO_VIBRATION[Number(document.getElementById('metalio-vibrate').value)] || 'Off';
+}
 async function getMetalioControls() {
     if (!metalioControlsSupported) return;
     const status = document.getElementById('metalio-settings-status');
@@ -65,7 +70,8 @@ async function getMetalioControls() {
         set('metalio-warmth', data.warmth); showMetalioWarmth();
         set('metalio-volume', data.volume);
         document.getElementById('metalio-volume-label').textContent = data.volume ? `${data.volume}%` : 'Off';
-        document.getElementById('metalio-vibrate').checked = data.vibrate === true;
+        set('metalio-vibrate', Number.isInteger(data.vibration) ? data.vibration : (data.vibrate ? 2 : 0));
+        showMetalioVibration();
         const list = document.getElementById('metalio-keys');
         list.replaceChildren();
         data.keyNames.forEach((name, key) => {
@@ -100,7 +106,7 @@ async function saveMetalioControls() {
                 brightness: Number(document.getElementById('metalio-brightness').value),
                 warmth: Number(document.getElementById('metalio-warmth').value),
                 volume: Number(document.getElementById('metalio-volume').value),
-                vibrate: document.getElementById('metalio-vibrate').checked,
+                vibration: Number(document.getElementById('metalio-vibrate').value),
                 keys,
             })
         });
@@ -911,6 +917,10 @@ function getReaderSettings() {
             document.getElementById('manga-rtl').checked = data.mangaRightToLeft === true;
             document.getElementById('gray-pages').checked = data.grayPages !== false;
             setRadioValue('zoom-style', data.grayZoom === true ? 'gray' : 'fast');
+            const turnStyles = data.pageTurnStyles || 0;
+            document.querySelectorAll('.page-turn-only').forEach((el) => el.classList.toggle('hidden', turnStyles < 3));
+            document.querySelectorAll('.page-flip-only').forEach((el) => el.classList.toggle('hidden', turnStyles < 4));
+            setRadioValue('page-turn', data.pageTurn || 'standard');
         })
         .catch(error => console.error('Error loading reader settings:', error));
 }
@@ -941,7 +951,8 @@ function saveReaderSettings() {
             showReadingPercentage: showReadingPercentage,
             mangaRightToLeft: document.getElementById('manga-rtl').checked,
             grayPages: document.getElementById('gray-pages').checked,
-            grayZoom: getRadioValue('zoom-style', 'fast') === 'gray'
+            grayZoom: getRadioValue('zoom-style', 'fast') === 'gray',
+            pageTurn: getRadioValue('page-turn', 'standard')
         }),
     })
         .then(response => response.json())

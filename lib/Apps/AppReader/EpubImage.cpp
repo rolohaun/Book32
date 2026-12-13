@@ -9,6 +9,15 @@
 #include <esp_heap_caps.h>
 #include <memory>
 #include <new>
+#include <soc/soc_caps.h>
+#if defined(SOC_JPEG_DECODE_SUPPORTED) && SOC_JPEG_DECODE_SUPPORTED
+#include <driver/jpeg_decode.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#define EPUB_HW_JPEG 1
+#else
+#define EPUB_HW_JPEG 0
+#endif
 
 namespace {
 
@@ -438,8 +447,153 @@ int pngDraw(PNGDRAW* draw) {
     return 1;
 }
 
+#if EPUB_HW_JPEG
+// The ESP32-S31's JPEG decoder: a page of twice the screen in ~20 ms instead of
+// ~700 ms in software. It decodes at full size (no DCT scaling), so the result is
+// area-averaged down to the target like the software path's. Baseline JPEGs only;
+// anything it refuses goes to JPEGDEC.
+constexpr size_t HW_JPEG_MAX_OUTPUT = 12 * 1024 * 1024;
+
+// The decoder's output to packed gray, each output pixel the average of a K x K
+// block (colours averaged first, then turned to gray once per block). Mode 0: gray,
+// 1 byte a pixel; 1: RGB888; 2: YUV 4:2:0, rows of U Y Y / V Y Y triplets, of which
+// only the Y (luma) samples are read. In place: output pixel (x, y) lands at or
+// before the first source byte not yet read.
+template <int Mode, int K>
+void shrinkToGray(uint8_t* buffer, size_t stride, int width, int height, bool perceptual) {
+    constexpr int area = K * K;
+    const size_t rowBytes = Mode == 0 ? stride : Mode == 1 ? stride * 3 : stride * 3 / 2;
+    for (int y = 0; y < height; y++) {
+        uint8_t* row = buffer + static_cast<size_t>(y) * width;
+        const uint8_t* top = buffer + static_cast<size_t>(y) * K * rowBytes;
+        for (int x = 0; x < width; x++) {
+            if (Mode == 1) {
+                int r = 0, g = 0, b = 0;
+                for (int dy = 0; dy < K; dy++) {
+                    const uint8_t* in = top + dy * rowBytes + static_cast<size_t>(x) * K * 3;
+                    for (int dx = 0; dx < K; dx++, in += 3) {
+                        r += in[0];
+                        g += in[1];
+                        b += in[2];
+                    }
+                }
+                row[x] = colorToGray((r + area / 2) / area, (g + area / 2) / area, (b + area / 2) / area, perceptual);
+            } else {
+                int sum = 0;
+                for (int dy = 0; dy < K; dy++) {
+                    const uint8_t* line = top + dy * rowBytes;
+                    for (int dx = 0; dx < K; dx++) {
+                        const int px = x * K + dx;
+                        sum += Mode == 0 ? line[px] : line[(px >> 1) * 3 + 1 + (px & 1)];
+                    }
+                }
+                row[x] = static_cast<uint8_t>((sum + area / 2) / area);
+            }
+        }
+        if ((y & 63) == 0) yield();
+    }
+}
+
+bool hwDecodeJpeg(const uint8_t* data, size_t size, uint8_t* gray, int targetWidth, int targetHeight,
+                  EpubImageInfo& sourceInfo, bool perceptual) {
+    static jpeg_decoder_handle_t engine = nullptr;
+    static SemaphoreHandle_t lock = nullptr;
+    static bool unavailable = false;
+    if (unavailable) return false;
+
+    jpeg_decode_picture_info_t picture = {};
+    if (jpeg_decoder_get_info(data, size, &picture) != ESP_OK || !picture.width || !picture.height) return false;
+    const int width = static_cast<int>(picture.width), height = static_cast<int>(picture.height);
+    // Shrunk by the largest power of two that keeps it at least the target size. Past
+    // 2 (thumbnails) the software decoder wins: its DCT scaling reads 1/16 or 1/64 of
+    // the picture, the hardware all of it.
+    int k = 1;
+    while (k < 4 && width / (k * 2) >= targetWidth && height / (k * 2) >= targetHeight) k *= 2;
+    if (k > 2) return false;
+    const bool mono = picture.sample_method == JPEG_DOWN_SAMPLING_GRAY;
+    // The decoder writes whole blocks: rows padded to the block width, and whole block rows.
+    const bool wideBlocks = picture.sample_method == JPEG_DOWN_SAMPLING_YUV420 || picture.sample_method == JPEG_DOWN_SAMPLING_YUV422;
+    const bool tallBlocks = picture.sample_method == JPEG_DOWN_SAMPLING_YUV420;
+    const size_t stride = wideBlocks ? (width + 15) & ~15 : (width + 7) & ~7;
+    const size_t rows = tallBlocks ? (height + 15) & ~15 : (height + 7) & ~7;
+    // Plain luma from a 4:2:0 picture (pages): YUV output, Y read directly.
+    const bool yuv = !perceptual && picture.sample_method == JPEG_DOWN_SAMPLING_YUV420;
+    const size_t need = mono ? stride * rows : yuv ? stride * rows * 3 / 2 : stride * rows * 3;
+    if (need > HW_JPEG_MAX_OUTPUT || need + (512 * 1024) > heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) return false;
+
+    if (!lock) {
+        static portMUX_TYPE createMux = portMUX_INITIALIZER_UNLOCKED;
+        SemaphoreHandle_t created = xSemaphoreCreateMutex();
+        portENTER_CRITICAL(&createMux);
+        if (!lock) { lock = created; created = nullptr; }
+        portEXIT_CRITICAL(&createMux);
+        if (created) vSemaphoreDelete(created);
+        if (!lock) return false;
+    }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (!engine) {
+        jpeg_decode_engine_cfg_t config = {};
+        config.intr_priority = 0;
+        config.timeout_ms = 1000;
+        if (jpeg_new_decoder_engine(&config, &engine) != ESP_OK) {
+            engine = nullptr;
+            unavailable = true;
+            xSemaphoreGive(lock);
+            Serial.println("EpubImage: no hardware JPEG decoder; using software");
+            return false;
+        }
+    }
+    jpeg_decode_memory_alloc_cfg_t memory = {};
+    memory.buffer_direction = JPEG_DEC_ALLOC_OUTPUT_BUFFER;
+    size_t capacity = 0;
+    uint8_t* out = static_cast<uint8_t*>(jpeg_alloc_decoder_mem(need, &memory, &capacity));
+    bool decoded = false;
+    uint32_t written = 0;
+    if (out) {
+        jpeg_decode_cfg_t config = {};
+        config.output_format = mono ? JPEG_DECODE_OUT_FORMAT_GRAY : yuv ? JPEG_DECODE_OUT_FORMAT_YUV420 : JPEG_DECODE_OUT_FORMAT_RGB888;
+        config.rgb_order = JPEG_DEC_RGB_ELEMENT_ORDER_RGB;
+        config.conv_std = JPEG_YUV_RGB_CONV_STD_BT601;
+        decoded = jpeg_decoder_process(engine, &config, data, size, out, capacity, &written) == ESP_OK;
+    }
+    xSemaphoreGive(lock);
+    if (!decoded || written < need * height / rows) {
+        if (out) free(out);
+        return false;
+    }
+
+    // Gray, shrunk by k in place, then area-averaged to the target.
+    const int smallWidth = width / k, smallHeight = height / k;
+    const int mode = mono ? 0 : yuv ? 2 : 1;
+    switch (mode * 10 + k) {
+        case 1: shrinkToGray<0, 1>(out, stride, smallWidth, smallHeight, perceptual); break;
+        case 2: shrinkToGray<0, 2>(out, stride, smallWidth, smallHeight, perceptual); break;
+        case 11: shrinkToGray<1, 1>(out, stride, smallWidth, smallHeight, perceptual); break;
+        case 12: shrinkToGray<1, 2>(out, stride, smallWidth, smallHeight, perceptual); break;
+        case 21: shrinkToGray<2, 1>(out, stride, smallWidth, smallHeight, perceptual); break;
+        default: shrinkToGray<2, 2>(out, stride, smallWidth, smallHeight, perceptual); break;
+    }
+    sourceInfo.width = width;
+    sourceInfo.height = height;
+    resampleGray(out, smallWidth, smallHeight, gray, targetWidth, targetHeight);
+    free(out);
+    return true;
+}
+#endif
+
+bool softwareDecodeJpeg(const uint8_t* data, size_t size, uint8_t* gray, int targetWidth, int targetHeight,
+                        EpubImageInfo& sourceInfo, bool perceptual);
+
 bool decodeJpeg(const uint8_t* data, size_t size, uint8_t* gray, int targetWidth, int targetHeight,
                 EpubImageInfo& sourceInfo, bool perceptual) {
+#if EPUB_HW_JPEG
+    if (hwDecodeJpeg(data, size, gray, targetWidth, targetHeight, sourceInfo, perceptual)) return true;
+#endif
+    return softwareDecodeJpeg(data, size, gray, targetWidth, targetHeight, sourceInfo, perceptual);
+}
+
+bool softwareDecodeJpeg(const uint8_t* data, size_t size, uint8_t* gray, int targetWidth, int targetHeight,
+                        EpubImageInfo& sourceInfo, bool perceptual) {
     std::unique_ptr<JPEGDEC> jpeg(new (std::nothrow) JPEGDEC());
     if (!jpeg || jpeg->openRAM(const_cast<uint8_t*>(data), static_cast<int>(size), jpegDraw) != 1) return false;
 

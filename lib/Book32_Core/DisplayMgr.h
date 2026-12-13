@@ -63,6 +63,8 @@ private:
     DisplayMgr();
     Book32Display display;
     bool _bootScreenActive = false;
+    // Metalio: the animated boot screen (BootAnimation.h) instead of the drawn one.
+    bool _bootAnimation = false, _bootAnimationTried = false, _bootAnimationDone = false;
     int _rotation = 3;  // Default: portrait, buttons on the right
 
     void renderBootScreen(uint8_t progress, const char* status);

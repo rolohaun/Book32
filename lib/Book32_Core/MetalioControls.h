@@ -13,6 +13,10 @@
 class MetalioControls {
 public:
     enum Key { KEY_ROUND, KEY_LEFT_BAR, KEY_RIGHT_BAR, KEY_VOLUME_UP, KEY_VOLUME_DOWN, KEY_POWER, KEY_BOOT, KEY_COUNT };
+    // Vibration strength. The motor is on an expander pin (on or off only), so the
+    // strength is the pulse length: a short pulse doesn't let it spin up fully.
+    enum Vibration : uint8_t { VIBRATE_OFF, VIBRATE_LIGHT, VIBRATE_MEDIUM, VIBRATE_STRONG, VIBRATE_COUNT };
+    static const char* vibrationName(int level);
     enum Action {
         NEXT_PAGE, PREV_PAGE, SELECT, BACK, HOME, LIGHT, BRIGHTER, DIMMER, WARMER, COOLER, SLEEP, NO_ACTION,
         LOUDER, QUIETER,  // after NO_ACTION: saved key settings keep their numbers
@@ -22,7 +26,9 @@ public:
         uint8_t brightness = 60;  // 10..100 %
         uint8_t warmth = 50;      // 0 = cool .. 100 = warm
         uint8_t volume = 60;      // all sound (touch, games), 0..100 (0 = off)
-        bool vibrate = false;     // short buzz on touch
+        // Buzz on touch: VIBRATE_OFF .. VIBRATE_STRONG. Was a bool (1 = on), so the
+        // stored byte keeps its place; init() moves an old "on" to medium once.
+        uint8_t vibrate = 0;
         uint8_t keys[KEY_COUNT] = {HOME, PREV_PAGE, NEXT_PAGE, LOUDER, QUIETER, SLEEP, SELECT};
     };
 

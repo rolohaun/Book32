@@ -350,6 +350,8 @@ static uint8_t bSlowSPH = 0;
 // Used only by videoScan's exclusive queued transport. Scalar atomics are
 // lock-free on ESP32-S3 (and S31); publish pins/count before enabling the ISR branch.
 static_assert(__atomic_always_lock_free(sizeof(uint32_t), nullptr), "video ISR counters must be lock-free");
+#include "hal/gpio_ll.h"
+#include "soc/gpio_struct.h"
 static uint32_t video_queue_active = 0, video_queue_completed = 0;
 static uint32_t video_queue_total = 0;
 static gpio_num_t video_queue_ckv, video_queue_le;
@@ -376,10 +378,13 @@ static bool IRAM_ATTR s3_notify_dma_ready(esp_lcd_panel_io_handle_t panel_io, es
         // transaction. Latch the completed row, then select the next gate just
         // as bbepWriteRow does. No queue or task API may run in this callback.
         if (completed < video_queue_total) {
-            gpio_set_level(video_queue_ckv, 0);
-            gpio_set_level(video_queue_le, 1);
-            gpio_set_level(video_queue_le, 0);
-            gpio_set_level(video_queue_ckv, 1);
+            // Register writes, not gpio_set_level(): that is not in IRAM
+            // (CONFIG_GPIO_CTRL_FUNC_IN_IRAM is off), and four calls into flash a
+            // row, while the scan streams rows out of PSRAM, cost each row time.
+            gpio_ll_set_level(&GPIO, video_queue_ckv, 0);
+            gpio_ll_set_level(&GPIO, video_queue_le, 1);
+            gpio_ll_set_level(&GPIO, video_queue_le, 0);
+            gpio_ll_set_level(&GPIO, video_queue_ckv, 1);
         } else {
             dma_is_done = true;
         }
@@ -1283,18 +1288,30 @@ int EPDiyV7IOInit(void *pBBEP)
 #define METALIO_GPIO_MODE 19
 #define METALIO_GPIO_BORDER 37
 
+// InkDeck's board code uses this bus from another task too (touch, keys, the
+// motor pin of this same latch). It provides (weak: optional) a lock held for
+// each transaction, and a setter for the latch that works from its own cached
+// copy instead of reading the chip.
+extern "C" void metalio_expander_lock(void) __attribute__((weak));
+extern "C" void metalio_expander_unlock(void) __attribute__((weak));
+extern "C" int metalio_expander_set(uint16_t mask, uint16_t value) __attribute__((weak));
+
 static int MetalioReadByte(uint8_t addr, uint8_t reg, uint8_t *pValue)
 {
 #ifdef ARDUINO
-    // One locked transaction (repeated start): InkDeck's input task reads the
-    // expander's key inputs from another task, and a read between a separate
-    // pointer write and this read would return the wrong register.
+    // One locked transaction (repeated start). Wire has a single receive buffer:
+    // without the lock, a read from the other task between requestFrom() and
+    // read() hands this one the wrong byte (or 0xFF).
+    if (metalio_expander_lock) metalio_expander_lock();
+    int ok = 0;
     Wire.beginTransmission(addr);
     Wire.write(reg);
-    if (Wire.endTransmission(false) != 0) return 0;
-    if (Wire.requestFrom(addr, (uint8_t)1) != 1) return 0;
-    *pValue = Wire.read();
-    return 1;
+    if (Wire.endTransmission(false) == 0 && Wire.requestFrom(addr, (uint8_t)1) == 1) {
+        *pValue = Wire.read();
+        ok = 1;
+    }
+    if (metalio_expander_unlock) metalio_expander_unlock();
+    return ok;
 #else
     if (!bbepI2CWrite(addr, &reg, 1)) return 0;
     return bbepI2CRead(addr, pValue, 1) == 1;
@@ -1304,19 +1321,23 @@ static int MetalioReadByte(uint8_t addr, uint8_t reg, uint8_t *pValue)
 static int MetalioWriteByte(uint8_t addr, uint8_t reg, uint8_t value)
 {
     uint8_t ucTemp[2] = {reg, value};
-    return bbepI2CWrite(addr, ucTemp, 2);
+    if (metalio_expander_lock) metalio_expander_lock();
+    const int ok = bbepI2CWrite(addr, ucTemp, 2);
+    if (metalio_expander_unlock) metalio_expander_unlock();
+    return ok;
 }
 
 // Sets the three TPS65185 control lines, leaving the rest of port 0 alone.
 // Retried: a lost write while powering down would leave VCOM on the glass.
-// InkDeck's board code also changes other pins of this latch from other
-// tasks: it provides a lock for the read-modify-write (weak: optional).
-extern "C" void metalio_expander_lock(void) __attribute__((weak));
-extern "C" void metalio_expander_unlock(void) __attribute__((weak));
-
 static int MetalioTpsLines(uint8_t lines)
 {
     for (int attempt = 0; attempt < 3; attempt++) {
+        if (metalio_expander_set) {
+            const int set = metalio_expander_set(METALIO_TPS_LINES, lines);
+            if (set > 0) return 1;
+            if (set == 0) { delay(2); continue; }
+            // < 0: the board code is not set up yet; read the latch as below.
+        }
         uint8_t u8Out;
         if (metalio_expander_lock) metalio_expander_lock();
         const int ok = MetalioReadByte(METALIO_EXPANDER, 0x02, &u8Out) &&

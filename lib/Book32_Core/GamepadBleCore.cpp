@@ -12,6 +12,7 @@
 
 #if BOOK32_HAS_GAMEPAD
 #include <algorithm>
+#include <atomic>
 #include <BLE.h>
 #include <host/ble_hs.h>
 #include <host/ble_gap.h>
@@ -53,6 +54,7 @@ int onGapEvent(struct ble_gap_event* event, void*) {
     }
     return 0;
 }
+
 
 // Encrypts the link (pairing the first time, the stored bond afterwards),
 // waiting at most `ms`. Pads that start pairing themselves (8BitDo) make
@@ -116,6 +118,35 @@ void GamepadMgr::radioScan(uint32_t seconds) {
     scanner.startBlocking(seconds * 1000);
     scanner.resetCallbacks();
     scanner.clearResults();
+}
+
+bool GamepadMgr::radioPadNearby(const String& address, uint32_t ms) {
+    static std::atomic<bool> seen;
+    static BTAddress saved;
+    seen = false;
+    saved = BTAddress(address);
+    BLEScan scanner = BLE.getScan();
+    scanner.onResult([](const BLEAdvertisedDevice& d) {
+        const uint16_t appearance = d.haveAppearance() ? d.getAppearance() : 0;
+        // The saved address, or anything that looks like a pad (a pad may advertise
+        // from a private address that changes).
+        if (memcmp(d.getAddress().data(), saved.data(), 6) == 0 || d.isAdvertisingService(HID_SERVICE) ||
+            appearance == 0x03C1 || appearance == 0x03C3 || appearance == 0x03C4)
+            seen = true;
+    });
+    scanner.clearDuplicateCache();
+    scanner.setActiveScan(false);
+    // 10 ms of listening every 60 ms, for 0.6 s: a pad advertising every 20-50 ms
+    // is almost always heard, and Wi-Fi loses 0.1 s of air in all. (20 ms every
+    // 100 ms for 1.2 s still cost a live Wi-Fi stream visible stalls.)
+    scanner.setInterval(60);
+    scanner.setWindow(10);
+    scanner.start(ms);
+    for (uint32_t waited = 0; waited < ms && !seen; waited += 20) delay(20);
+    scanner.stop();
+    scanner.resetCallbacks();
+    scanner.clearResults();
+    return seen;
 }
 
 bool GamepadMgr::radioConnected() { return client && client.isConnected(); }

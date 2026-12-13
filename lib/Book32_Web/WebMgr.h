@@ -24,6 +24,7 @@ public:
     volatile int _pendingRotation = 0;        // 0 = none, else 1 or 3
     volatile int _pendingReaderFontSize = 0;  // 0 = none, else pixels
     volatile int _pendingReaderFontFamily = -1; // -1 = none, 0 = native, 1 = Open Sans
+    volatile int _pendingReaderPageTurn = -1;   // -1 = none, else ReaderFontSize::PageTurn
 
 private:
     WebMgr();

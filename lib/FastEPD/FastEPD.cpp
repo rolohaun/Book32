@@ -876,11 +876,13 @@ int FASTEPD::videoScan(const BB_RECT& rect, const uint8_t* source, uint8_t* hist
 #if defined(BOARD_METALIO_EINK4_PLUS)
     // Metalio E-INK4 Plus: 1216 x 684 native, 8-bit bus, 16 bytes of padding.
     // Only the Inkade windows: GB 3x (432 x 480 native) and NES 2x (480 x 512),
-    // or turned for landscape play (480 x 432, 512 x 480).
+    // or turned for landscape play (480 x 432, 512 x 480); and the whole UI canvas
+    // for streams (boot animation, page flips), one source row per panel row (1200 x 668 at 8, 8).
     const bool panelOk = _state.iPanelType == BB_PANEL_METALIO_PLUS &&
         _state.native_width == 1216 && _state.native_height == 684 &&
         _state.panelDef.iLinePadding == 16 && _state.panelDef.bus_width == 8 &&
-        (rowRepeat == 2 || (rowRepeat == 3 && ((rect.w == 432 && rect.h == 480) || (rect.w == 480 && rect.h == 432))));
+        (rowRepeat == 2 || (rowRepeat == 3 && ((rect.w == 432 && rect.h == 480) || (rect.w == 480 && rect.h == 432))) ||
+         (rowRepeat == 1 && rect.x == 8 && rect.y == 8 && rect.w == 1200 && rect.h == 668));
 #else
     // H752-01 (EPDiy V7 mapping): 960 x 540 native, 16 bytes of padding.
     const bool panelOk = _state.iPanelType == BB_PANEL_EPDIY_V7 &&

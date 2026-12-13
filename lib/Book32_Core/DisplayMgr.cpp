@@ -1,4 +1,5 @@
 #include "DisplayMgr.h"
+#include "BootAnimation.h"
 #include "../../include/Config.h"
 #include "Book32FS.h"
 #include "BatteryMgr.h"
@@ -176,6 +177,16 @@ void DisplayMgr::fullRefresh() {
 void DisplayMgr::showBootScreen(uint8_t progress, const char* status) {
     if (progress > 100) progress = 100;
     if (!status) status = "";
+    if (!_bootAnimationDone) {
+        if (!_bootAnimationTried) {
+            _bootAnimationTried = true;
+            _bootAnimation = BootAnimation::start();
+        }
+        if (_bootAnimation) {
+            BootAnimation::setProgress(progress);
+            return;
+        }
+    }
 
 #if BOOK32_ASYNC_BOOT_SCREEN
     if (!_bootFinished) {
@@ -231,6 +242,9 @@ void DisplayMgr::waitForBootScreenIdle() {
 #endif
 
 void DisplayMgr::finishBootScreen() {
+    if (_bootAnimation) BootAnimation::finish();
+    _bootAnimation = false;
+    _bootAnimationDone = true;
 #if BOOK32_ASYNC_BOOT_SCREEN
     waitForBootScreenIdle();
     _bootFinished = true;

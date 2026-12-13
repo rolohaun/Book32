@@ -338,6 +338,17 @@ void WebMgr::update() {
         }
     }
 
+    if (_pendingReaderPageTurn >= 0) {
+        const uint8_t style = uint8_t(_pendingReaderPageTurn);
+        _pendingReaderPageTurn = -1;
+        for (auto* app : AppMgr::getInstance().getApps()) {
+            if (strcmp(app->getName(), "eReader") == 0) {
+                app->applyPageTurn(style);
+                break;
+            }
+        }
+    }
+
     if (_pendingReaderFontFamily >= 0) {
         bool useOpenSans = _pendingReaderFontFamily == 1;
         _pendingReaderFontFamily = -1;
@@ -880,6 +891,8 @@ void WebMgr::setupEndpoints() {
         doc["fontPx"] = ReaderFontSize::defaultPx();
         doc["fontPxMin"] = ReaderFontSize::MIN_PX;
         doc["fontPxMax"] = ReaderFontSize::MAX_PX;
+        // The page-turn styles this reader has (touch boards; Flip where BOOK32_HAS_PAGE_FLIP).
+        doc["pageTurnStyles"] = BOOK32_HAS_TOUCH ? ReaderFontSize::TURN_COUNT : 0;
         doc["pageTurn"] = "standard";
 
         // Try to load existing settings
@@ -996,6 +1009,11 @@ void WebMgr::setupEndpoints() {
             }
             if (json.containsKey("grayZoom")) {
                 doc["grayZoom"] = json["grayZoom"].as<bool>();
+            }
+            if (json.containsKey("pageTurn")) {
+                const uint8_t style = ReaderFontSize::pageTurnFromKey(json["pageTurn"] | "standard");
+                doc["pageTurn"] = ReaderFontSize::pageTurnKey(style);
+                WebMgr::getInstance()._pendingReaderPageTurn = style;
             }
 
             // Save to EbookFS (primary storage - persists through OTA)
@@ -1176,7 +1194,9 @@ void WebMgr::setupEndpoints() {
         auto* response = request->beginResponseStream("application/json");
         DynamicJsonDocument doc(2048);
         doc["brightness"] = s.brightness; doc["warmth"] = s.warmth;
-        doc["volume"] = s.volume; doc["vibrate"] = s.vibrate;
+        doc["volume"] = s.volume;
+        doc["vibration"] = s.vibrate;  // 0 off, 1 light, 2 medium, 3 strong
+        doc["vibrate"] = s.vibrate != 0;
         JsonArray keys = doc.createNestedArray("keys");
         JsonArray keyNames = doc.createNestedArray("keyNames");
         for (int k = 0; k < MetalioControls::KEY_COUNT; ++k) {
@@ -1193,7 +1213,10 @@ void WebMgr::setupEndpoints() {
             if (json["brightness"].is<int>()) s.brightness = constrain(json["brightness"].as<int>(), 10, 100);
             if (json["warmth"].is<int>()) s.warmth = constrain(json["warmth"].as<int>(), 0, 100);
             if (json["volume"].is<int>()) s.volume = constrain(json["volume"].as<int>(), 0, 100);
-            if (json["vibrate"].is<bool>()) s.vibrate = json["vibrate"].as<bool>();
+            if (json["vibration"].is<int>())
+                s.vibrate = constrain(json["vibration"].as<int>(), 0, MetalioControls::VIBRATE_COUNT - 1);
+            else if (json["vibrate"].is<bool>())  // older pages: on = medium
+                s.vibrate = json["vibrate"].as<bool>() ? MetalioControls::VIBRATE_MEDIUM : MetalioControls::VIBRATE_OFF;
             JsonArray keys = json["keys"].as<JsonArray>();
             if (!keys.isNull()) {
                 if (keys.size() != MetalioControls::KEY_COUNT) {

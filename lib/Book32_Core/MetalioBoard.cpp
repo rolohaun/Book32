@@ -5,9 +5,13 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
-// Read-modify-write of the expander's output latch happens from the loop, the
-// touch task (motor off) and FastEPD (the TPS65185 lines): one at a time.
+// The shared I2C bus is used from the loop, the touch task (touch, keys, motor
+// off) and FastEPD (the TPS65185): one transaction at a time (see MetalioBusLock).
 static SemaphoreHandle_t s_expanderLock = nullptr;
+// The output latch as last written. Changes go through this copy, never through
+// a read of the chip.
+static uint16_t s_latch = 0;
+static bool s_latchValid = false;
 extern "C" void metalio_expander_lock(void) {
     if (s_expanderLock) xSemaphoreTakeRecursive(s_expanderLock, portMAX_DELAY);
 }
@@ -26,6 +30,7 @@ constexpr uint16_t KEYS = (1u << PIN_VOLUME_UP) | (1u << PIN_VOLUME_DOWN) | (1u 
 bool booted = false;
 
 bool writeWord(uint8_t reg, uint16_t value) {
+    MetalioBusLock lock;
     Wire.beginTransmission(EXPANDER);
     Wire.write(reg);
     Wire.write(uint8_t(value));
@@ -34,6 +39,7 @@ bool writeWord(uint8_t reg, uint16_t value) {
 }
 
 bool readWord(uint8_t reg, uint16_t& value) {
+    MetalioBusLock lock;
     Wire.beginTransmission(EXPANDER);
     Wire.write(reg);
     if (Wire.endTransmission(false) != 0) return false;
@@ -51,13 +57,8 @@ bool ready() { return booted; }
 
 bool setOutput(uint8_t pin, bool high) {
     if (pin > 15) return false;
-    metalio_expander_lock();
-    uint16_t latch;
-    bool ok = readWord(REG_OUTPUT, latch);
     const uint16_t mask = uint16_t(1) << pin;
-    if (ok) ok = writeWord(REG_OUTPUT, high ? latch | mask : latch & ~mask);
-    metalio_expander_unlock();
-    return ok;
+    return metalio_expander_set(mask, high ? mask : 0) == 1;
 }
 
 bool readInputs(uint16_t& value) { return readWord(REG_INPUT, value); }
@@ -91,6 +92,8 @@ bool begin(uint32_t waitMs) {
         Serial.println("Metalio: expander setup failed");
         return false;
     }
+    s_latch = latch;
+    s_latchValid = true;
     delay(10);
     // The radio rail also feeds the TPS65185; give the FT6336U a clean reset.
     if (!setOutput(PIN_TOUCH_RESET, true)) return false;
@@ -115,4 +118,14 @@ bool powerOff(uint32_t maxMs) {
     return false;
 }
 }  // namespace MetalioBoard
+extern "C" int metalio_expander_set(uint16_t mask, uint16_t value) {
+    if (!s_latchValid) return -1;
+    MetalioBusLock lock;
+    s_latch = (s_latch & ~mask) | (value & mask);
+    Wire.beginTransmission(MetalioBoard::EXPANDER);
+    Wire.write(uint8_t(2));  // output port 0, then port 1
+    Wire.write(uint8_t(s_latch));
+    Wire.write(uint8_t(s_latch >> 8));
+    return Wire.endTransmission() == 0 ? 1 : 0;
+}
 #endif

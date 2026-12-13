@@ -1,4 +1,4 @@
-# Builds (or uploads) the experimental Metalio E-INK4 Plus env.
+# Builds (or uploads) the Metalio E-INK4 Plus env.
 #
 # The ESP32-S31 needs the pre-release pioarduino platform (Arduino 4.0 /
 # ESP-IDF 6.1) and PlatformIO Core 6.2+. Both live apart from the release
@@ -13,6 +13,7 @@
 param(
     [string]$Target = "",
     [string]$Port = "",
+    [string]$Env = "metalio_eink4_plus",
     [string]$CoreDir = "$env:USERPROFILE\.platformio-s31",
     [string]$Python = "$env:USERPROFILE\Downloads\Dev\pio62-venv\Scripts\python.exe"
 )
@@ -25,7 +26,7 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 # Its own build folder: PlatformIO 6.1 (the other boards) and 6.2 each wipe a
 # build folder the other one used last.
 $env:PLATFORMIO_BUILD_DIR = Join-Path (Get-Location) ".pio\build-s31"
-$pioArgs = @("-m", "platformio", "run", "-e", "metalio_eink4_plus")
+$pioArgs = @("-m", "platformio", "run", "-e", $Env)
 if ($Target) { $pioArgs += @("-t", $Target) }
 if ($Port) { $pioArgs += @("--upload-port", $Port) }
 # Compiler warnings arrive on stderr, which Windows PowerShell 5.1 turns into

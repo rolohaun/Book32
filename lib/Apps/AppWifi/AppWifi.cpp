@@ -917,8 +917,10 @@ void AppWifi::metalioTouch(uint16_t x, uint16_t y) {
             s.volume = constrain(int(s.volume) + step * 20, 0, 100);
             _status = s.volume ? "Volume " + String(s.volume) + "%" : String("Sound off");
         } else {
-            s.vibrate = !s.vibrate;
-            _status = s.vibrate ? "Vibrate on touch" : "No vibration";
+            if (!step) return;
+            s.vibrate = constrain(int(s.vibrate) + step, 0, MetalioControls::VIBRATE_COUNT - 1);
+            _status = s.vibrate ? "Vibration: " + String(MetalioControls::vibrationName(s.vibrate))
+                                : String("No vibration");
         }
     }
     if (!controls.save(s)) _status = "Could not save settings";
@@ -1159,8 +1161,8 @@ void AppWifi::drawLightButtons() {
                         warmth + " (" + String(s.warmth) + "%)");
         drawStepperCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Volume",
                         s.volume ? String(s.volume) + "% - touch and games" : String("Off"));
-        drawSettingCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Vibrate on touch",
-                        s.vibrate ? "On" : "Off", false);
+        drawStepperCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Vibrate on touch",
+                        MetalioControls::vibrationName(s.vibrate));
         drawSettingCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Bluetooth audio",
                         MetalioAudio::earbudsConnected() ? "Earbuds: " + MetalioAudio::earbudsName()
                         : MetalioAudio::hasEarbuds() ? "Speaker - earbuds not connected"

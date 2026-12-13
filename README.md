@@ -14,7 +14,7 @@ Install it from your browser with the
 | Book32 (DIY build) | 7.5 inch, 800 × 480 | Three buttons | 10 MB internal |
 | Seeed Studio Sticky | 3.97 inch, 800 × 480 | Touch screen and three buttons | MicroSD, or 23 MB internal without a card |
 | LILYGO T5 E-Paper S3 Pro H752-01 / Pro Lite (experimental) | 4.7 inch, 960 × 540, frontlight | Touch screen and buttons | MicroSD, or internal without a card |
-| Metalio E-INK4 Plus (experimental) | 4.7 inch, 1216 × 684, warm/cool front light | Touch screen, three touch keys and four buttons | MicroSD, or internal without a card |
+| Metalio E-INK4 Plus | 4.7 inch, 1216 × 684, warm/cool front light | Touch screen, three touch keys and four buttons | MicroSD, or internal without a card |
 
 The LILYGO build supports the H752-01 / Pro Lite revision only, not the older
 H752 board.

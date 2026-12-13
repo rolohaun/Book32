@@ -2,7 +2,7 @@ const ESPTOOL_MODULE_URL = 'https://unpkg.com/esptool-js@0.6.1/bundle.js';
 // The ESP32-S31 (Metalio) needs esptool-js 0.7; the other boards keep the
 // version they were tested with.
 const ESPTOOL_S31_MODULE_URL = 'https://unpkg.com/esptool-js@0.7.1/bundle.js';
-const RELEASE_VERSION = '1.5.0';
+const RELEASE_VERSION = '1.5.1';
 // Only USB serial chips found on ESP32 boards appear in the port picker:
 // Espressif native USB (Book32, LILYGO), WCH CH34x (the Sticky), Silicon
 // Labs CP210x and FTDI. Without filters Linux lists every /dev/ttyS* port.
@@ -58,12 +58,11 @@ const profiles = {
     resetMode: 'atomic-rts',
     appRecordAddress: 0x10000 + 0x400000 - APP_RECORD_SIZE,
     apps: ['todo', 'klipper', 'inkade'],
-    experimental: true,
     detail: 'ESP32-S31 · GB / GBC / NES / Arduboy · gamepad and sound',
     name: 'Metalio E-INK4 Plus — 4.7 inch',
     manifest: `manifest-metalio-update-v${RELEASE_VERSION}.json`,
     flashSize: '16MB',
-    description: 'Experimental build for the Pockeink Metalio E-INK4 Plus: eReader, Todo, Klipper, Settings and Inkade for Game Boy, Game Boy Color, NES and Arduboy, played with a Bluetooth LE gamepad, with sound through the speaker or Bluetooth earbuds. This replaces the stock firmware: back it up first if you may want it back.',
+    description: 'InkDeck for the Pockeink Metalio E-INK4 Plus: eReader, Todo, Klipper, Settings and Inkade for Game Boy, Game Boy Color, NES and Arduboy, played with a Bluetooth LE gamepad, with sound through the speaker or Bluetooth earbuds. This replaces the stock firmware: back it up first if you may want it back.',
     after: 'Open Settings for Wi-Fi, the front light, sound and the buttons. Pair a Bluetooth LE gamepad in Settings > Buttons, and earbuds in Settings > Light & Sound > Bluetooth audio. Upload your own legally obtained ROMs through the Game ROMs web tab, or copy them into /roms on a FAT32 MicroSD card.'
   }
 };

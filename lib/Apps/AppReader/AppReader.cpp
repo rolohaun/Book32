@@ -20,6 +20,7 @@
 #include "ReaderFonts.h"
 #include "ShelfArt.h"
 #include "ReaderFontSize.h"
+#include "PageFlip.h"
 #include <WiFi.h>
 #include "../../Book32_Core/GamepadMgr.h"
 #include <LittleFS.h>
@@ -1624,6 +1625,7 @@ void AppReader::drawReading() {
     Book32Display& display = dispMgr.getDisplay();
     const unsigned long drawStartedAt = millis();
 
+    int flipDirection = 0;
     // Check if we need a full refresh
     if (_readingFirstDraw || _pageTurnsSinceRefresh >= _refreshEveryNPages) {
         Serial.println("AppReader: Full Refresh Cycle");
@@ -1633,10 +1635,19 @@ void AppReader::drawReading() {
     }
     else { 
         Serial.printf("AppReader: Partial Refresh (%d/%d)\n", _pageTurnsSinceRefresh + 1, _refreshEveryNPages);
-        if (_turnDirection != 0) whitePass(display);
+#if BOOK32_HAS_PAGE_FLIP
+        // Flip: only page turns on a partial refresh. The page is drawn without a
+        // refresh, then the flip shows it.
+        if (_pageTurnStyle == ReaderFontSize::TURN_FLIP && _turnDirection != 0 && PageFlip::begin())
+            flipDirection = _turnDirection;
+#endif
+        if (_turnDirection != 0 && !flipDirection) whitePass(display);
         display.setPartialWindow(0, 0, display.width(), display.height()); 
         _pageTurnsSinceRefresh++; 
     }
+#if BOOK32_HAS_PAGE_FLIP
+    display.holdRefresh(flipDirection != 0);
+#endif
     
     // Page numbers: use _globalPageNumber which is tracked at runtime
     int currentPageNum = _pageHistory.size();  // For render cache key
@@ -1705,6 +1716,12 @@ void AppReader::drawReading() {
         }
         display.setTextSize(1);
     } while (display.nextPage());
+#if BOOK32_HAS_PAGE_FLIP
+    if (flipDirection) {
+        display.holdRefresh(false);
+        if (!PageFlip::play(flipDirection)) display.refresh(true);
+    }
+#endif
 
     if (_pageTurnStartedAt) {
         const unsigned long now = millis();
@@ -1785,6 +1802,12 @@ void AppReader::applyFontFamily(bool useOpenSans) {
     _needsRedraw = true;
 }
 
+void AppReader::applyPageTurn(uint8_t style) {
+    // From the web page; the next turn uses it (the menu shows it when opened).
+    _pageTurnStyle = style < ReaderFontSize::TURN_COUNT ? style : ReaderFontSize::TURN_STANDARD;
+    if (_menuOpen) _needsRedraw = true;
+}
+
 void AppReader::forceRedraw() {
     _libraryFirstDraw = true;
     _librarySelectionOnlyRedraw = false;  // Repaint the whole library view
@@ -1847,7 +1870,7 @@ void AppReader::rebuildPageHistory() {
 // which leaves less of the old page behind than drawing straight over it.
 void AppReader::whitePass(Book32Display& display) {
 #if BOOK32_HAS_TOUCH
-    if (_pageTurnStyle == ReaderFontSize::TURN_STANDARD) return;
+    if (_pageTurnStyle != ReaderFontSize::TURN_WIPE && _pageTurnStyle != ReaderFontSize::TURN_CLEAR) return;
 #if BOOK32_PARALLEL_EPD
     const int wipeSteps = 4;
 #else
@@ -1936,9 +1959,10 @@ struct MenuLayout {
         // Page turn
         turnLabelY = y + labelH - u(8);
         y += labelH;
-        const int thirdW = (inner - gap * 2) / 3;
-        for (int i = 0; i < ReaderFontSize::TURN_COUNT; i++) {
-            turn[i] = {margin + (thirdW + gap) * i, y, thirdW, rowH};
+        const int n = ReaderFontSize::TURN_COUNT;
+        const int turnW = (inner - gap * (n - 1)) / n;
+        for (int i = 0; i < n; i++) {
+            turn[i] = {margin + (turnW + gap) * i, y, turnW, rowH};
         }
         y += rowH + sectionGap;
 
@@ -1977,7 +2001,7 @@ void drawMenuValue(Book32Display& display, const MenuRect& r, const char* text) 
     fonts.drawText(display, text, r.x + (r.w - textW) / 2, baseline, FONT_SIZE_SUBTITLE, GxEPD_BLACK);
 }
 
-const char* const TURN_LABELS[ReaderFontSize::TURN_COUNT] = {"Standard", "Wipe", "Clear"};
+const char* const TURN_LABELS[4] = {"Standard", "Wipe", "Clear", "Flip"};
 const int SIZE_STEPS[4] = {-5, -1, 1, 5};
 const char* const SIZE_STEP_LABELS[4] = {"-5", "-1", "+1", "+5"};
 
@@ -2123,7 +2147,11 @@ void AppReader::drawMenu() {
 
         fonts.drawText(display, "Page turn", layout.margin, layout.turnLabelY, FONT_SIZE_BODY);
         for (int i = 0; i < ReaderFontSize::TURN_COUNT; i++) {
-            drawMenuButton(display, layout.turn[i], TURN_LABELS[i], _pageTurnStyle == i);
+            // Four buttons are narrower: a label that won't fit takes the smaller size.
+            const bool fits = FontMgr::getInstance().getTextWidth(TURN_LABELS[i], FONT_SIZE_BODY) <=
+                              layout.turn[i].w - 12;
+            drawMenuButton(display, layout.turn[i], TURN_LABELS[i], _pageTurnStyle == i,
+                           fits ? FONT_SIZE_BODY : FONT_SIZE_SMALL);
         }
 
         fonts.drawText(display, "Full refresh", layout.margin, layout.refreshLabelY, FONT_SIZE_BODY);

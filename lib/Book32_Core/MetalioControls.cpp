@@ -10,11 +10,17 @@
 namespace {
 constexpr const char* NVS_NAMESPACE = "metalio-ctl";
 constexpr uint32_t AMP_HOLD_MS = 3000;   // keeps the amplifier on between taps (no pop per tap)
-constexpr uint32_t MOTOR_PULSE_MS = 35;
+// Pulse per vibration level (off, light, medium, strong). Medium is the old fixed pulse.
+constexpr uint32_t MOTOR_PULSE_MS[MetalioControls::VIBRATE_COUNT] = {0, 18, 35, 70};
 constexpr int LIGHT_STEP = 10;
 }
 
 MetalioControls& MetalioControls::instance() { static MetalioControls c; return c; }
+
+const char* MetalioControls::vibrationName(int level) {
+    static const char* names[] = {"Off", "Light", "Medium", "Strong"};
+    return level >= 0 && level < VIBRATE_COUNT ? names[level] : names[0];
+}
 
 const char* MetalioControls::keyName(int key) {
     static const char* names[] = {"Round key (below screen)", "Left bar key (below screen)",
@@ -30,7 +36,8 @@ const char* MetalioControls::actionName(int action) {
 }
 
 bool MetalioControls::valid(const Settings& s) const {
-    if (s.brightness < 10 || s.brightness > 100 || s.warmth > 100 || s.volume > 100) return false;
+    if (s.brightness < 10 || s.brightness > 100 || s.warmth > 100 || s.volume > 100 || s.vibrate >= VIBRATE_COUNT)
+        return false;
     for (uint8_t a : s.keys) if (a >= ACTION_COUNT) return false;
     return true;
 }
@@ -58,6 +65,14 @@ void MetalioControls::init() {
                 prefs.putBytes("settings", &loaded, sizeof(Settings));
             }
             prefs.putBool("volkeys", true);
+        }
+        // Once: vibration was on/off (1 = on, the 35 ms pulse); that is medium now.
+        if (!prefs.getBool("vibelvl", false)) {
+            if (loaded.vibrate == VIBRATE_LIGHT) {
+                loaded.vibrate = VIBRATE_MEDIUM;
+                prefs.putBytes("settings", &loaded, sizeof(Settings));
+            }
+            prefs.putBool("vibelvl", true);
         }
         prefs.end();
     }
@@ -90,17 +105,17 @@ bool MetalioControls::save(const Settings& s) {
 }
 
 void MetalioControls::endVibration() {
-    if (_motorOn && int32_t(millis() - _motorUntil) >= 0) {
+    // Still "on" if the write fails: tried again on the next call (every 10 ms).
+    if (_motorOn && int32_t(millis() - _motorUntil) >= 0 &&
+        MetalioBoard::setOutput(MetalioBoard::PIN_MOTOR, false)) {
         _motorOn = false;
-        MetalioBoard::setOutput(MetalioBoard::PIN_MOTOR, false);
     }
 }
 
 void MetalioControls::apply() {
     const uint32_t now = millis();
     endVibration();
-    if (_ampOn && int32_t(now - _ampUntil) >= 0) {
-        MetalioBoard::setOutput(MetalioBoard::PIN_AMP, false);
+    if (_ampOn && int32_t(now - _ampUntil) >= 0 && MetalioBoard::setOutput(MetalioBoard::PIN_AMP, false)) {
         _ampOn = false;
     }
     if (_version == _applied) return;
@@ -127,9 +142,9 @@ void MetalioControls::feedback() {
         }
         MetalioAudio::click(s.volume);
     }
-    if (s.vibrate) {
+    if (s.vibrate > VIBRATE_OFF && s.vibrate < VIBRATE_COUNT) {
         // The deadline first: the touch task ends the pulse by it.
-        _motorUntil = now + MOTOR_PULSE_MS;
+        _motorUntil = now + MOTOR_PULSE_MS[s.vibrate];
         if (!_motorOn) _motorOn = MetalioBoard::setOutput(MetalioBoard::PIN_MOTOR, true);
     }
 }

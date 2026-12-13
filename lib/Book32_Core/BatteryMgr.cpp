@@ -19,8 +19,10 @@
 #if BOOK32_PARALLEL_EPD
 #include <Wire.h>
 #include <SPI.h>
+#include "MetalioBoard.h"
 // BQ27220 fuel gauge at 0x55 on the shared Wire bus (LILYGO and Metalio).
 static bool lilygoGaugeWord(uint8_t reg, uint16_t& value) {
+    MetalioBusLock lock;  // the Metalio's touch task reads on this bus too
     Wire.beginTransmission(0x55);
     Wire.write(reg);
     if (Wire.endTransmission(false) != 0 || Wire.requestFrom(0x55, 2) != 2) return false;
@@ -79,6 +81,7 @@ static void sleepLoraRadio() {
 // The BQ25896 charger: leave its ADC in one-shot mode (REG02 bit 6) so it
 // does not convert every second while the board sleeps.
 static void stopChargerAdc() {
+    MetalioBusLock lock;
     Wire.beginTransmission(0x6B);
     Wire.write(0x02);
     if (Wire.endTransmission(false) != 0 || Wire.requestFrom(0x6B, 1) != 1) return;

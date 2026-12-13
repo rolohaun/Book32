@@ -1,19 +1,19 @@
 #pragma once
 
 #if defined(BOARD_LILYGO_T5S3_PRO)
-#define SYSTEM_VERSION "1.5.0"
+#define SYSTEM_VERSION "1.5.1"
 #define DEVICE_NAME "LILYGO T5 E-Paper S3 Pro Lite (H752-01)"
 #define SLEEP_TIMEOUT_DEFAULT_MINUTES 10
 #elif defined(BOARD_METALIO_EINK4_PLUS)
-#define SYSTEM_VERSION "1.5.0"
+#define SYSTEM_VERSION "1.5.1"
 #define DEVICE_NAME "Metalio E-INK4 Plus"
 #define SLEEP_TIMEOUT_DEFAULT_MINUTES 10
 #elif defined(BOARD_SEEED_STICKY)
-#define SYSTEM_VERSION "1.5.0"
+#define SYSTEM_VERSION "1.5.1"
 #define DEVICE_NAME "Seeed Studio Sticky"
 #define SLEEP_TIMEOUT_DEFAULT_MINUTES 10
 #else
-#define SYSTEM_VERSION "1.5.0"
+#define SYSTEM_VERSION "1.5.1"
 #define DEVICE_NAME "Book32"
 #define SLEEP_TIMEOUT_DEFAULT_MINUTES 10
 #endif
@@ -248,6 +248,14 @@
 #define INKADE_VIDEO_SCAN 1
 #else
 #define INKADE_VIDEO_SCAN 0
+#endif
+
+// The animated page turn ("Flip"): drawn by the ESP32-S31's 2D accelerator and shown
+// with the video scan (PageFlip.cpp).
+#if defined(BOARD_METALIO_EINK4_PLUS) && INKADE_VIDEO_SCAN
+#define BOOK32_HAS_PAGE_FLIP 1
+#else
+#define BOOK32_HAS_PAGE_FLIP 0
 #endif
 
 // Idle power on the touch boards (Sticky, LILYGO, Metalio): every app, not only

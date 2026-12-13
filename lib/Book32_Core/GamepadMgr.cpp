@@ -50,6 +50,14 @@ constexpr uint32_t RECONNECT_MS = 4000;
 // Inkade, pairing, or the pad connecting starts the quick tries again.
 constexpr uint32_t RECONNECT_SLOW_AFTER_MS = 60000;
 constexpr uint32_t RECONNECT_SLOW_MS = 15000;
+// A connect attempt listens for the pad at full duty for up to 4 s, which
+// takes the radio from Wi-Fi for as long (a pad left off stalled Wi-Fi for 4 s
+// every 19 s). So unless a connection was asked
+// for, first look for the pad with a short scan that leaves Wi-Fi most of the
+// air, and connect only when it is there. A pad that such a scan can't see
+// still gets a plain attempt now and then.
+constexpr uint32_t PEEK_MS = 600;
+constexpr uint32_t BLIND_ATTEMPT_MS = 5 * 60000;
 constexpr unsigned long REPEAT_DELAY_MS = 400, REPEAT_MS = 150;
 constexpr const char* PREFS = "gamepad";
 // The S31's RISC-V core and the core BLE library's std::function / shared_ptr
@@ -298,6 +306,7 @@ void GamepadMgr::taskEntry(void* self) {
 
 void GamepadMgr::task() {
     uint32_t lastAttempt = 0;
+    uint32_t lastBlind = millis() - BLIND_ATTEMPT_MS;  // the first attempt after start is a plain one
     uint32_t missingSince = millis();  // when the pad was last connected (or asked for)
     if (hasSaved()) _connectRequested = true;
     while (!_stopping) {
@@ -330,7 +339,11 @@ void GamepadMgr::task() {
         const uint32_t retryMs = millis() - missingSince > RECONNECT_SLOW_AFTER_MS ? RECONNECT_SLOW_MS : RECONNECT_MS;
         if (!connected && hasSaved() && (requested || millis() - lastAttempt > retryMs)) {
             lastAttempt = millis();
-            connectSaved();
+            const bool blind = requested || millis() - lastBlind >= BLIND_ATTEMPT_MS;
+            String address;
+            uint8_t type = 0;
+            if (blind) lastBlind = millis();
+            if (blind || (loadSaved(address, type) && radioPadNearby(address, PEEK_MS))) connectSaved();
             lastAttempt = millis();
         }
         vTaskDelay(pdMS_TO_TICKS(100));

@@ -227,12 +227,15 @@ void GxEPD2_750_T7_Fast::refresh(bool partial_update_mode)
     if (_using_partial_mode) _Init_Full();
     _Update_Full();
     _initial_refresh = false; // initial full update done
+    _grayHeld = false;        // a full refresh clears any grays
   }
 }
 
 void GxEPD2_750_T7_Fast::refresh(int16_t x, int16_t y, int16_t w, int16_t h)
 {
   if (_initial_refresh) return refresh(false); // initial update needs be full update
+  // A whole new screen over pulsed grays: full refresh (see setGrayHeld).
+  if (_grayHeld && x <= 0 && y <= 0 && x + w >= int16_t(WIDTH) && y + h >= int16_t(HEIGHT)) return refresh(false);
   // intersection with screen
   int16_t w1 = x < 0 ? w + x : w; // reduce
   int16_t h1 = y < 0 ? h + y : h; // reduce
@@ -484,6 +487,19 @@ void GxEPD2_750_T7_Fast::pulseScan(const uint8_t* oldPlane, const uint8_t* newPl
   _writeCommand(0x12); // display refresh
   _waitWhileBusy("pulse scan", 40);
   _writeCommand(0x92); // partial out
+}
+
+void GxEPD2_750_T7_Fast::writePlanes(const uint8_t* plane)
+{
+  _Init_Part(); // partial waveforms back (pulseEnd reset the controller)
+  _writeCommand(0x91); // partial in
+  _setPartialRamArea(0, 0, WIDTH, HEIGHT);
+  _writePlaneRows(0x10, plane, WIDTH / 8, HEIGHT); // old
+  _writePlaneRows(0x13, plane, WIDTH / 8, HEIGHT); // new
+  _writeCommand(0x92); // partial out
+  _initial_write = false;
+  _initial_refresh = false;
+  _PowerOff();
 }
 
 void GxEPD2_750_T7_Fast::pulseEnd()

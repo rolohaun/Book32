@@ -23,6 +23,21 @@ public:
     bool drawGrayCover(uint8_t* gray, int x, int y, int w, int h);
     // `pulses` holds each pixel's black pulse count (StickyGrayImage tones).
     bool drawGrayImage(const uint8_t* pulses, int x, int y, int w, int h);
+
+    // A copy of what is drawn, in the panel's native layout (rows of 100 bytes,
+    // 1 = white), kept only between beginCapture() and endCapture(): the frame
+    // writePlanes() needs after grays are pulsed in (GxEPD2's buffer is private).
+    void drawPixel(int16_t x, int16_t y, uint16_t color) override {
+        Base::drawPixel(x, y, color);
+        if (_capture) capturePixel(x, y, color);
+    }
+    void fillScreen(uint16_t color);
+    bool beginCapture();
+    uint8_t* endCapture();   // the frame (caller frees), or nullptr
+
+private:
+    void capturePixel(int16_t x, int16_t y, uint16_t color);
+    uint8_t* _capture = nullptr;
 };
 
 #endif

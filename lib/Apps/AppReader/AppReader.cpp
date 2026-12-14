@@ -54,7 +54,19 @@ static const int LIBRARY_COVER_HEIGHT = 138;
 static const char* COVER_CACHE_DIR = "/.covers";
 static const uint32_t COVER_CACHE_MAGIC = 0x43323342;  // B32C
 // Bump when the cover decoding pipeline changes so old thumbnails re-render.
+#if defined(BOARD_SEEED_XIAO_ESP32S3)
+#include <climits>
+#include "StickyGrayImage.h"
+// Book32 shows its bookshelf covers in gray (pulsed in after a full refresh):
+// its cache entries also hold the 8-bit gray cover, after the 1-bit one.
+#define SHELF_GRAY 1
+static const uint16_t COVER_CACHE_VERSION = 2;
+static constexpr EpubImageQuality SHELF_QUALITY = EpubImageQuality::Shelf;
+#else
+#define SHELF_GRAY 0
 static const uint16_t COVER_CACHE_VERSION = 1;
+static constexpr EpubImageQuality SHELF_QUALITY = EpubImageQuality::Thumbnail;
+#endif
 
 struct __attribute__((packed)) CoverCacheHeader {
     uint32_t magic;
@@ -611,6 +623,16 @@ bool AppReader::loadCachedCover(BookEntry& book, int width, int height) {
         size_t bytes = static_cast<size_t>((header.width + 7) / 8) * header.height;
         valid = cover && cover->allocate(header.width, header.height) &&
                 file.read(cover->pixels(), bytes) == bytes;
+#if SHELF_GRAY
+        if (valid) {
+            const size_t grayBytes = size_t(header.width) * header.height;
+            uint8_t* gray = static_cast<uint8_t*>(ps_malloc(grayBytes));
+            if (gray && size_t(file.available()) >= grayBytes && file.read(gray, grayBytes) == grayBytes)
+                cover->keepGray(gray);
+            else
+                free(gray);
+        }
+#endif
         if (valid) book.cover = cover;
     }
     file.close();
@@ -632,8 +654,11 @@ void AppReader::saveCachedCover(const BookEntry& book, int width, int height) {
     };
     file.write(reinterpret_cast<const uint8_t*>(&header), sizeof(header));
     if (hasCover) {
-        file.write(const_cast<EpubBitmap&>(*book.cover).pixels(),
-                   static_cast<size_t>(book.cover->stride()) * book.cover->height);
+        EpubBitmap& bitmap = const_cast<EpubBitmap&>(*book.cover);
+        file.write(bitmap.pixels(), static_cast<size_t>(bitmap.stride()) * bitmap.height);
+#if SHELF_GRAY
+        if (bitmap.gray()) file.write(bitmap.gray(), size_t(bitmap.width) * bitmap.height);
+#endif
     }
     file.close();
 }
@@ -712,7 +737,7 @@ void AppReader::loadBookCover(BookEntry& book, int width, int height) {
         uint8_t* data = pages.open("/ebooks" + book.path) ? pages.readPage(0, size) : nullptr;
         if (data) {
             std::shared_ptr<EpubBitmap> cover(new (std::nothrow) EpubBitmap());
-            if (cover && EpubImageDecoder::decode(data, size, width, height, *cover)) book.cover = cover;
+            if (cover && EpubImageDecoder::decode(data, size, width, height, *cover, SHELF_QUALITY)) book.cover = cover;
             free(data);
         }
         saveCachedCover(book, width, height);
@@ -725,7 +750,7 @@ void AppReader::loadBookCover(BookEntry& book, int width, int height) {
     String coverHref = loader.getCoverHref();
     if (coverHref.length() > 0) {
         std::shared_ptr<EpubBitmap> cover(new (std::nothrow) EpubBitmap());
-        if (cover && loader.decodeImage(coverHref, width, height, *cover)) book.cover = cover;
+        if (cover && loader.decodeImage(coverHref, width, height, *cover, SHELF_QUALITY)) book.cover = cover;
     }
     loader.close();
     // Cache "no cover" too, so coverless books aren't reopened every restart.
@@ -1458,7 +1483,8 @@ void AppReader::drawLibrary() {
         if (index >= 0) loadBookCover(_books[index], LIBRARY_COVER_WIDTH, LIBRARY_COVER_HEIGHT);
     }
     // A loading screen already gave the panel a clean full refresh.
-    if (initialLoad && _libraryLoadingShown) _libraryFirstDraw = false;
+    const bool afterLoadingScreen = initialLoad && _libraryLoadingShown;
+    if (afterLoadingScreen) _libraryFirstDraw = false;
     if (initialLoad) {
         Serial.printf("AppReader: library ready in %lums (%u books, loading screen %s)\n",
                       millis() - libraryStartedAt, static_cast<unsigned>(_books.size()),
@@ -1478,9 +1504,11 @@ void AppReader::drawLibrary() {
 
     // Entering the library replaces an unrelated screen, so it needs the full
     // waveform. Partial refresh is reserved for subsequent changes.
+    bool fullDraw = false;
     if (_libraryFirstDraw) {
         display.setFullWindow();
         _libraryFirstDraw = false;
+        fullDraw = true;
     } else if (_librarySelectionOnlyRedraw) {
         LibraryRect dirty = unionLibraryRect(selectionRect(_previousBookIndex), selectionRect(_selectedBookIndex));
         dirty.x = max(0, dirty.x);
@@ -1493,10 +1521,35 @@ void AppReader::drawLibrary() {
         display.setPartialWindow(footer.x, footer.y, footer.w, footer.h);
     } else if (_libraryHeaderOnly && !_libraryFooterOnly) {
         display.setPartialWindow(0, 0, screenW, Bookcase::HEADER_H);
+#if SHELF_GRAY
+    } else if (display.epd2.grayHeld()) {
+        // Gray covers on the screen (another page of the shelf): a partial update
+        // would leave them as ghosts, so a full refresh and fresh grays.
+        display.setFullWindow();
+        fullDraw = true;
+#endif
     } else {
         display.setPartialWindow(0, 0, screenW, screenH);
     }
     _librarySelectionOnlyRedraw = false;
+
+    // Book32: after a full refresh, covers that have a gray image are left white
+    // in the black-and-white frame and pulsed in gray afterwards, all at once.
+    std::vector<ShelfGrayCover> grayCovers;
+    bool grayShelf = false;
+#if SHELF_GRAY
+    // Fresh from a full refresh (here, or the loading screen's just before),
+    // the covers' places are clean white for the grays.
+    if (fullDraw || afterLoadingScreen) {
+        for (int item = _scrollOffset; item < lastVisibleItem && !grayShelf; item++) {
+            const int index = bookOfItem(item);
+            grayShelf = index >= 0 && _books[index].cover && _books[index].cover->valid() && _books[index].cover->gray();
+        }
+        if (grayShelf) grayShelf = display.beginCapture();
+    }
+#endif
+    (void)fullDraw;
+    (void)afterLoadingScreen;
     _libraryFooterOnly = false;
     _libraryHeaderOnly = false;
     _drawnButton = button;
@@ -1582,7 +1635,8 @@ void AppReader::drawLibrary() {
             ShelfArt::drawBookBehind(display, bx, by, bw, bh, shelf.unit);
             if (picture) {
                 display.fillRect(bx, by, bw, bh, GxEPD_WHITE);
-                book.cover->draw(display, bx, by);
+                if (grayShelf && book.cover->gray()) grayCovers.push_back({bx, by, bw, bh, book.cover->gray()});
+                else book.cover->draw(display, bx, by);
             } else {
                 drawPlainCover(display, bx, by, bw, bh, book.title);
             }
@@ -1618,7 +1672,53 @@ void AppReader::drawLibrary() {
         HomeFooter::draw(display, _home);
 
     } while (display.nextPage());
+#if SHELF_GRAY
+    if (grayShelf) drawShelfGrays(display, grayCovers);
+#endif
 }
+
+#if SHELF_GRAY
+// The gray covers, pulsed in together (one set of passes for the whole shelf,
+// about 2.6 s), then the black-and-white frame back into the panel's memory so
+// that selection changes (small partial updates) keep the grays.
+void AppReader::drawShelfGrays(Book32Display& display, const std::vector<ShelfGrayCover>& covers) {
+    const size_t count = covers.size();
+    uint8_t* frame = display.endCapture();
+    if (!frame) return;
+    if (!count) { free(frame); return; }
+    int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
+    int widest = 0;
+    for (size_t i = 0; i < count; ++i) {
+        x0 = min(x0, covers[i].x);
+        y0 = min(y0, covers[i].y);
+        x1 = max(x1, covers[i].x + covers[i].w);
+        y1 = max(y1, covers[i].y + covers[i].h);
+        widest = max(widest, covers[i].w);
+    }
+    const int rw = x1 - x0, rh = y1 - y0;
+    uint8_t* pulses = static_cast<uint8_t*>(ps_calloc(size_t(rw) * rh, 1));
+    uint8_t* tones = static_cast<uint8_t*>(ps_malloc(size_t(widest) * (y1 - y0)));
+    int16_t* errors = static_cast<int16_t*>(ps_malloc(sizeof(int16_t) * 2 * (widest + 2)));
+    const unsigned long started = millis();
+    if (pulses && tones && errors) {
+        for (size_t i = 0; i < count; ++i) {
+            const ShelfGrayCover& c = covers[i];
+            memcpy(tones, c.gray, size_t(c.w) * c.h);   // quantize works in place
+            StickyGrayImage::quantize(tones, c.w, c.h, errors, StickyGrayImage::BOOK32_TONES,
+                                      StickyGrayImage::BOOK32_TONE_COUNT);
+            for (int row = 0; row < c.h; ++row)
+                memcpy(pulses + size_t(c.y - y0 + row) * rw + (c.x - x0), tones + size_t(row) * c.w, c.w);
+        }
+        display.drawGrayImage(pulses, x0, y0, rw, rh);
+        display.epd2.writePlanes(frame);
+        Serial.printf("AppReader: %u gray covers in %lu ms\n", unsigned(count), millis() - started);
+    }
+    free(pulses);
+    free(tones);
+    free(errors);
+    free(frame);
+}
+#endif
 
 void AppReader::drawReading() {
     DisplayMgr& dispMgr = DisplayMgr::getInstance();

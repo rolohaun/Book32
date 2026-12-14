@@ -1,5 +1,5 @@
 {
-    "name":  "InkDeck for LILYGO T5 S3 Pro H752-01 (experimental)",
+    "name":  "InkDeck for LILYGO T5 S3 Pro H752-01",
     "version":  "1.5.1",
     "new_install_prompt_erase":  true,
     "new_install_improv_wait_time":  0,

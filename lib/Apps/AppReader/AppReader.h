@@ -76,6 +76,11 @@ private:
     void drawLoadingScreen(const char* title, const char* status, uint8_t progress, bool fullRefresh);
     // A book without a cover picture: a cloth binding with its title.
     void drawPlainCover(Book32Display& display, int x, int y, int w, int h, const String& title);
+    // A bookshelf cover shown in gray (Book32): its place and 8-bit gray image.
+    struct ShelfGrayCover { int x, y, w, h; uint8_t* gray; };
+#if defined(BOARD_SEEED_XIAO_ESP32S3)
+    void drawShelfGrays(Book32Display& display, const std::vector<ShelfGrayCover>& covers);
+#endif
     // The library is the home screen when no optional app is installed: it
     // keeps Wi-Fi up for the web page until a book opens (HomeServices).
     bool _home = false;        // no main menu: the library is home

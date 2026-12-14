@@ -952,7 +952,7 @@ bool EpubImageDecoder::decode(const uint8_t* data, size_t size, int maxWidth, in
         dithered = cover ? ditherFloydSteinberg(gray, targetWidth, targetHeight, bitmap)
                          : ditherAtkinson(gray, targetWidth, targetHeight, bitmap);
     }
-    if (dithered && cover) bitmap.keepGray(gray);  // the bitmap now owns it
+    if (dithered && (cover || quality == EpubImageQuality::Shelf)) bitmap.keepGray(gray);  // the bitmap now owns it
     else free(gray);
     return dithered;
 }

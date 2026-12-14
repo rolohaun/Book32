@@ -78,7 +78,18 @@ class GxEPD2_750_T7_Fast : public GxEPD2_EPD
     void pulseScan(const uint8_t* oldPlane, const uint8_t* newPlane, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
     // Back to the normal waveforms on the next refresh.
     void pulseEnd();
+    // After pulsing grays in: the black-and-white frame (native rows, 1 = white)
+    // into both the old and new controller memory, without a refresh, so later
+    // partial updates compare against what the screen shows in black and white.
+    // Pixels left white there (a grayscale image) are held by partial updates.
+    void writePlanes(const uint8_t* plane);
+    // While grays are on the screen, a partial update of the whole screen (a new
+    // screen drawn without a full refresh) would leave them behind as ghosts: it
+    // becomes a full refresh. Smaller partial windows still hold the grays.
+    void setGrayHeld(bool held) { _grayHeld = held; }
+    bool grayHeld() const { return _grayHeld; }
   private:
+    bool _grayHeld = false;
     void _writePulseLut(uint8_t command, uint8_t voltages, uint8_t frames);
     void _writePlaneRows(uint8_t command, const uint8_t* plane, uint16_t rowBytes, uint16_t rows);
     void _setPartialRamArea(uint16_t x, uint16_t y, uint16_t w, uint16_t h);

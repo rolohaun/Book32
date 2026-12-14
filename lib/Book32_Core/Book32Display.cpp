@@ -49,11 +49,49 @@ bool Book32Display::drawGrayImage(const uint8_t* pulses, int x, int y, int w, in
         epd2.pulseScan(white, plane, 0, 0, W, H);
     }
     epd2.pulseEnd();
+    epd2.setGrayHeld(true);
     free(plane);
     free(white);
     free(where);
     Serial.printf("Book32Display: grayscale image %dx%d, %u passes in %lu ms\n", w, h, maxPulses,
                   millis() - started);
     return true;
+}
+
+namespace {
+constexpr size_t CAPTURE_BYTES = size_t(GxEPD2_750_T7_Fast::WIDTH / 8) * GxEPD2_750_T7_Fast::HEIGHT;
+}
+
+bool Book32Display::beginCapture() {
+    if (!_capture) _capture = static_cast<uint8_t*>(heap_caps_malloc(CAPTURE_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (_capture) memset(_capture, 0xFF, CAPTURE_BYTES);
+    return _capture != nullptr;
+}
+
+uint8_t* Book32Display::endCapture() {
+    uint8_t* frame = _capture;
+    _capture = nullptr;
+    return frame;
+}
+
+void Book32Display::fillScreen(uint16_t color) {
+    Base::fillScreen(color);
+    if (_capture) memset(_capture, color ? 0xFF : 0x00, CAPTURE_BYTES);
+}
+
+void Book32Display::capturePixel(int16_t x, int16_t y, uint16_t color) {
+    // GxEPD2_BW::drawPixel's rotation (no mirroring is used).
+    constexpr int W = GxEPD2_750_T7_Fast::WIDTH, H = GxEPD2_750_T7_Fast::HEIGHT;
+    if (x < 0 || x >= width() || y < 0 || y >= height()) return;
+    switch (getRotation()) {
+        case 1: std::swap(x, y); x = W - x - 1; break;
+        case 2: x = W - x - 1; y = H - y - 1; break;
+        case 3: std::swap(x, y); y = H - y - 1; break;
+    }
+    if (x < 0 || x >= W || y < 0 || y >= H) return;
+    uint8_t& b = _capture[size_t(y) * (W / 8) + x / 8];
+    const uint8_t bit = 0x80 >> (x & 7);
+    if (color) b |= bit;
+    else b &= ~bit;
 }
 #endif

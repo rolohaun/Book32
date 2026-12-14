@@ -42,7 +42,9 @@ private:
 // Cover: full-screen sleep covers (serpentine Floyd-Steinberg, which keeps
 // smooth tones on large images). Cover mode refuses progressive JPEGs, whose
 // decoder path can overrun its buffers, so callers fall back safely.
-enum class EpubImageQuality { Thumbnail, Cover };
+// Shelf: a library thumbnail that also keeps its gray image (Book32 pulses
+// covers on its bookshelf in gray).
+enum class EpubImageQuality { Thumbnail, Cover, Shelf };
 
 class EpubImageDecoder {
 public:

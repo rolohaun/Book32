@@ -39,11 +39,12 @@ const profiles = {
     version: RELEASE_VERSION,
     appRecordAddress: 0x10000 + 0x400000 - APP_RECORD_SIZE,
     apps: ['todo', 'klipper', 'inkade'],
-    experimental: true,
+    checkRevision: true,
+    detail: 'H752-01 only · GB / GBC / NES / Arduboy',
     name: 'LILYGO T5 E-Paper S3 Pro Lite — H752-01',
     manifest: `manifest-lilygo-update-v${RELEASE_VERSION}.json`,
     flashSize: '16MB',
-    description: 'Experimental H752-01 / Pro Lite build with eReader, Todo, Klipper, Settings and Inkade for Game Boy, Game Boy Color and NES. No game audio. Not compatible with the older H752.',
+    description: 'InkDeck for the H752-01 / Pro Lite: eReader, Todo, Klipper, Settings and Inkade for Game Boy, Game Boy Color, NES and Arduboy. No game audio. Not compatible with the older H752.',
     after: 'If it remains in download mode, press RESET. Open Settings for Wi-Fi and frontlight brightness. Upload your own legally obtained ROMs through the Game ROMs web tab, or copy them into /roms on a FAT32 MicroSD card. Use Save & exit before removing the card. Press BOOT to wake from sleep.'
   },
   metalio: {
@@ -119,10 +120,10 @@ function selectDevice(profileId) {
   flashDescription.textContent = profile.description;
   afterFlashing.textContent = profile.after;
   document.querySelector('#release-name').textContent = `InkDeck ${profile.version}`;
-  document.querySelector('#release-status').textContent = profile.experimental ? 'Experimental preview' : 'Stable release';
-  document.querySelector('#release-detail').textContent = profile.detail || (profile.experimental ? 'H752-01 only · GB / GBC / NES · October 8, 2026' : 'Firmware + web interface · October 8, 2026');
+  document.querySelector('#release-status').textContent = 'Stable release · December 13, 2026';
+  document.querySelector('#release-detail').textContent = profile.detail || 'Firmware + web interface';
   flashButton.lastChild.textContent = ` Flash InkDeck ${profile.version}`;
-  flashNote.textContent = profile.experimental ? 'Check your board revision before flashing. Back up its existing firmware/settings: this installs the InkDeck partition layout.' : "Chrome or Edge will ask you to choose the device's serial port.";
+  flashNote.textContent = profile.checkRevision ? 'Check your board revision before flashing. Back up its existing firmware/settings: this installs the InkDeck partition layout.' : "Chrome or Edge will ask you to choose the device's serial port.";
   flashButton.disabled = !setBrowserSupport();
 
   const url = new URL(window.location.href);

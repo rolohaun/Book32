@@ -10,7 +10,7 @@ and [tuning guide](https://github.com/kuslota/InkBoy/blob/main/docs/tuning.md)
 for the details; the code is in `lib/Book32_Core/InkBoyDrive.h` and the game
 section of `lib/Book32_Core/StickyDisplay.cpp`.
 
-> **Experimental.** Custom waveforms and fast drive may cause image retention.
+> **Note:** custom waveforms and fast drive may cause image retention.
 > Long-term effects on the panel have not been measured.
 
 ## What is the same as InkBoy

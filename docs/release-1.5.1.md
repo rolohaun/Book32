@@ -7,9 +7,9 @@ update from the device.
 
 ## Metalio E-INK4 Plus is now a supported device
 
-The Pockeink **Metalio E-INK4 Plus** is no longer experimental: it is a fully
-supported InkDeck device, with its own card in the browser flasher and updates
-from the device like the other boards.
+The Pockeink **Metalio E-INK4 Plus** is a fully supported InkDeck device, with
+its own card in the browser flasher and updates from the device like the other
+boards.
 
 Get one from [Pockeink](https://pockeink.com/?ref=ROLOHAUN) with code
 **Rolohaun10** for 10% off.

@@ -25,11 +25,16 @@ public:
     struct Settings {
         uint8_t brightness = 60;  // 10..100 %
         uint8_t warmth = 50;      // 0 = cool .. 100 = warm
-        uint8_t volume = 60;      // all sound (touch, games), 0..100 (0 = off)
+        uint8_t volume = 60;      // games and music, 0..100 (0 = off); the volume keys
         // Buzz on touch: VIBRATE_OFF .. VIBRATE_STRONG. Was a bool (1 = on), so the
         // stored byte keeps its place; init() moves an old "on" to medium once.
-        uint8_t vibrate = 0;
+        // New devices start strong (the user's choice, 2026-12-16).
+        uint8_t vibrate = VIBRATE_STRONG;
         uint8_t keys[KEY_COUNT] = {HOME, PREV_PAGE, NEXT_PAGE, LOUDER, QUIETER, SLEEP, SELECT};
+        // The click on a touch, 0..100 (0 = off): its own volume since
+        // 2026-12-16 (it was `volume`). Last, so older saved settings are
+        // this struct without it (init() reads those and copies `volume`).
+        uint8_t touchVolume = 60;
     };
 
     static MetalioControls& instance();
@@ -46,22 +51,29 @@ public:
     void endVibration();
     // Keeps the speaker's amplifier on for a while (game tones).
     void holdAmplifier();
+    // Main loop: a finger is on the screen. Wakes the amplifier (when touch
+    // sounds are on), so it is ready by the time the tap's click plays.
+    void fingerDown();
     // Main loop: a key press. Returns the action, after handling the light
     // actions itself (they return NO_ACTION).
     Action keyPressed(Key key);
     // Main loop: a click on the speaker and/or a buzz, per the settings.
     void feedback();
+    // Main loop: a click at `volume` (0..100), to hear a volume just set.
+    void click(uint8_t volume);
 
 private:
     bool valid(const Settings& s) const;
     void lightStep(int brightnessDelta, int warmthDelta);
     void volumeStep(int delta);
+    void buzz(const Settings& s);
     Settings _settings;
     uint32_t _version = 0, _applied = UINT32_MAX;
     SemaphoreHandle_t _mutex = nullptr;
     bool _ampOn = false;
     volatile bool _motorOn = false;
     uint32_t _ampUntil = 0;
+    uint32_t _ampOnAt = 0;  // when the amplifier was last switched on
     volatile uint32_t _motorUntil = 0;
 };
 #endif

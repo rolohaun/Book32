@@ -1,5 +1,6 @@
 // Inkade on the Sticky: InkBoy's display loop, display settings, presets and
 // the transition test.
+#include "TouchFeedback.h"
 #include "AppPaperboy.h"
 #include "AppHeader.h"
 #if INKADE_INKBOY_VIDEO
@@ -332,12 +333,15 @@ void AppPaperboy::paintSettings() {
         const int id = rows[i], y = ROW_Y + i * ROW_STEP;
         if (rowIsAction(id)) {
             d.drawRoundRect(LEFT, y, WIDTH, ROW_H, 8, GxEPD_BLACK);
+            TouchFeedback::add(LEFT, y, WIDTH, ROW_H, 8);
             text(d, rowLabel(id), LEFT + 14, y + 17);
             text(d, ">", LEFT + WIDTH - 26, y + 17);
         } else {
             text(d, rowLabel(id), LEFT, y + 17);
             d.drawRoundRect(MINUS_X, y + 2, BUTTON_W, ROW_H - 4, 8, GxEPD_BLACK);
             d.drawRoundRect(PLUS_X, y + 2, BUTTON_W, ROW_H - 4, 8, GxEPD_BLACK);
+            TouchFeedback::add(MINUS_X, y + 2, BUTTON_W, ROW_H - 4, 8);
+            TouchFeedback::add(PLUS_X, y + 2, BUTTON_W, ROW_H - 4, 8);
             centered(d, "-", MINUS_X, BUTTON_W, y + 15, 3);
             centered(d, "+", PLUS_X, BUTTON_W, y + 15, 3);
             centered(d, rowValue(id), MINUS_X + BUTTON_W, PLUS_X - MINUS_X - BUTTON_W, y + 17);
@@ -408,6 +412,8 @@ void AppPaperboy::paintTest() {
     const int buttonY = y + 150;
     d.drawRoundRect(LEFT, buttonY, 210, 64, 8, GxEPD_BLACK);
     d.drawRoundRect(LEFT + 230, buttonY, 210, 64, 8, GxEPD_BLACK);
+    TouchFeedback::add(LEFT, buttonY, 210, 64, 8);
+    TouchFeedback::add(LEFT + 230, buttonY, 210, 64, 8);
     centered(d, "Replay", LEFT, 210, buttonY + 24);
     centered(d, "Clean", LEFT + 230, 210, buttonY + 24);
     d.refresh(false);

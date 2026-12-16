@@ -26,9 +26,9 @@ bool SoundMgr::isSupported() const {
 
 void SoundMgr::init() {
 #if defined(BOARD_METALIO_EINK4_PLUS)
-    // Volume and vibration live in MetalioControls; "enabled" is volume > 0.
+    // Volumes and vibration live in MetalioControls; "enabled" is a touch volume > 0.
     MetalioControls::instance().init();
-    _enabled = MetalioControls::instance().settings().volume > 0;
+    _enabled = MetalioControls::instance().settings().touchVolume > 0;
 #elif BOOK32_HAS_BUZZER
     _enabled = true;
     if (EbookFS.exists(SOUND_CONFIG_PATH)) {
@@ -52,6 +52,7 @@ void SoundMgr::init() {
 }
 
 void SoundMgr::beep() {
+    if (_held) return;
 #if defined(BOARD_METALIO_EINK4_PLUS)
     // A click on the speaker and/or a buzz, as Light & buttons sets them.
     MetalioControls::instance().feedback();
@@ -65,7 +66,7 @@ void SoundMgr::beep() {
 
 void SoundMgr::tone(unsigned hz) {
 #if defined(BOARD_METALIO_EINK4_PLUS)
-    // Game tones on the speaker, at the touch-sound volume (0 = silent).
+    // Game tones on the speaker, at the game and music volume (0 = silent).
     auto& controls = MetalioControls::instance();
     const uint8_t volume = controls.settings().volume;
     if (!volume) hz = 0;
@@ -87,8 +88,8 @@ void SoundMgr::setEnabled(bool enabled, bool persist) {
 #if defined(BOARD_METALIO_EINK4_PLUS)
     auto& controls = MetalioControls::instance();
     auto s = controls.settings();
-    if (enabled != (s.volume > 0)) {
-        s.volume = enabled ? 60 : 0;
+    if (enabled != (s.touchVolume > 0)) {
+        s.touchVolume = enabled ? 60 : 0;
         if (persist) controls.save(s);
     }
     return;

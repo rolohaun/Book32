@@ -21,6 +21,17 @@ public:
     // While held, drawing ends without a refresh (the page flip shows it instead).
     void holdRefresh(bool hold) { _holdRefresh = hold; }
     void refresh(bool partial = false);
+    // Clears the drawing, and with it the list of buttons on it (TouchFeedback.h).
+    void fillScreen(uint16_t color);
+    // Touch feedback: whether a quick black-and-white partial refresh can be
+    // done now (not during a game, a live gesture or over a grayscale page),
+    // and how many refreshes there have been.
+    bool quickRefreshOk() const { return _ready && !_gaming && !_live && !_holdRefresh && !_forceFull; }
+    // Shows the drawing with a lighter, quicker partial update (fewer passes)
+    // and leaves the panel powered: only for a moment's feedback that a
+    // normal refresh() follows at once (TouchFeedback does).
+    void quickRefresh();
+    uint32_t refreshCount() const { return _refreshCount; }
     // From the main loop: one full refresh a while after a game (Metalio).
     void maintain(uint32_t lastActivityMs);
     void clearScreen(uint8_t value = 0xff);
@@ -91,6 +102,7 @@ private:
     FASTEPD _panel;
     bool _ready = false, _partial = false, _gaming = false, _holdRefresh = false;
     bool _grayRaw = false;
+    uint32_t _refreshCount = 0;
     bool _frontlightOn = false;
     uint8_t _brightness = 100;
     uint8_t _warmth = 50;

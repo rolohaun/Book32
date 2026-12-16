@@ -7,12 +7,18 @@
 #include <vector>
 #include <Preferences.h>
 #include "DisplayMgr.h"
+#include "MetalioBoard.h"
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
 
 namespace {
 constexpr int UART_TX = 39, UART_RX = 38;  // to / from the Bluetooth audio chip
 constexpr int AUDIO_BCLK = 42, AUDIO_WS = 43, AUDIO_DOUT = 44;
+// The chip is the I2S clock master, at 16 kHz, in both of its modes used here
+// (speaker and Bluetooth transmit), as in the vendor's firmware. Never drive
+// BCLK/WS from this side: against the chip's own clock the earbuds get static,
+// and the chip then stops answering until its power is cut (2026-12-16).
+// AT+SAMPLE (a higher rate) is refused by this chip's firmware, V1.00.
 constexpr uint32_t SAMPLE_RATE = 16000;
 constexpr int CLICK_LEAD_MS = 12;   // silence while the amplifier wakes
 constexpr int CLICK_MS = 28;
@@ -22,7 +28,10 @@ std::atomic<bool> s_ready{false};
 std::atomic<bool> s_started{false};
 i2s_chan_handle_t s_tx = nullptr;
 int32_t* s_click = nullptr;  // stereo frames at full volume
-uint8_t s_clickVolume = 255;
+uint8_t s_clickVolume = 255;          // what s_scaled holds (the sound task's)
+std::atomic<uint8_t> s_clickRequest{0};   // a click to play, at this volume (0 = none)
+std::atomic<uint16_t> s_clickDelay{0};    // ms before it
+std::atomic<uint32_t> s_clicks{0}, s_clicksCut{0};
 int32_t* s_scaled = nullptr;
 // Game sound: one task writes 15 ms chunks while a tone is set or a stream
 // is on: the square-wave tone plus the streamed samples.
@@ -32,13 +41,13 @@ std::atomic<uint8_t> s_toneVolume{0};
 TaskHandle_t s_toneTask = nullptr;
 int32_t* s_toneBuffer = nullptr;
 
-// The stream: a ring of 16 kHz mono samples (PSRAM, 4 KB), filled by the
+// The stream: a ring of 16 kHz mono samples (PSRAM, 16 KB), filled by the
 // emulator (stream(), the only writer of s_head) and drained by the task
 // (the only writer of s_tail). Play starts with STREAM_PREFILL buffered
 // (covers the 33 ms batches of two frames at 30 fps); the producer nudges
 // its output rate by 0.5% to keep the fill between LOW and HIGH (clock
 // drift), and drops what would pass STREAM_CAP (latency bound).
-constexpr uint32_t RING_SIZE = 2048, RING_MASK = RING_SIZE - 1;  // 128 ms
+constexpr uint32_t RING_SIZE = 8192, RING_MASK = RING_SIZE - 1;  // room for the music player's 70 ms
 // Fill target 720 (45 ms: frames arrive in bursts of 2-3 per 37 ms scan);
 // playback (re)starts at 400 (25 ms).
 constexpr uint32_t STREAM_PREFILL = 400, STREAM_LOW = 480, STREAM_HIGH = 960, STREAM_CAP = 1800;
@@ -49,6 +58,17 @@ std::atomic<bool> s_streaming{false}, s_flush{false};
 std::atomic<uint8_t> s_streamVolume{0};
 std::atomic<uint32_t> s_streamAt{0};  // millis() of the last samples
 std::atomic<uint32_t> s_underruns{0}, s_droppedSamples{0};
+// Diagnostics (serial "audio"): I2S frames written and writes that timed out.
+std::atomic<uint32_t> s_i2sFrames{0}, s_i2sTimeouts{0};
+// Guards s_tx: releasePins() takes the link away (serial "chip reset").
+SemaphoreHandle_t s_i2sMutex = nullptr;
+std::atomic<bool> s_i2sReleased{false};
+// Sound was sent for well over a second and the chip took none (it sends no
+// clock): the chip's task then enters the mode afresh, which brings it back.
+std::atomic<bool> s_noClock{false};
+// The chip did not answer at start-up: the main loop cuts its power and
+// restarts (powerCycleChip()).
+std::atomic<bool> s_powerCycleWanted{false};
 // The producer's resampler (emulator task only).
 struct Resampler {
     unsigned rate = 0;
@@ -59,6 +79,27 @@ struct Resampler {
     int32_t prev = 0;
     int32_t dcIn = 0, dcOut = 0;  // DC blocker
 } s_rs;
+
+// A touch click, from the sound task: after the wait an amplifier that was
+// just switched on needs, and written whole (the main loop's own write had a
+// short timeout, and could cut it).
+void playClick(uint8_t volume) {
+    if (volume != s_clickVolume) {
+        // Loudness follows the square of the setting, as the vendor's volume.
+        const float gain = float(volume) * volume / 10000.0f;
+        for (int i = 0; i < CLICK_SAMPLES * 2; ++i) s_scaled[i] = int32_t(s_click[i] * gain);
+        s_clickVolume = volume;
+    }
+    if (const uint32_t wait = s_clickDelay.load()) delay(wait);
+    size_t written = 0;
+    const size_t size = CLICK_SAMPLES * 2 * sizeof(int32_t);
+    if (!s_i2sReleased.load() && xSemaphoreTake(s_i2sMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+        if (s_tx) i2s_channel_write(s_tx, s_scaled, size, &written, 100);
+        xSemaphoreGive(s_i2sMutex);
+    }
+    ++s_clicks;
+    if (written < size) ++s_clicksCut;
+}
 
 void soundTask(void*) {
     uint32_t phase = 0;  // in 1/65536 of a period
@@ -74,7 +115,13 @@ void soundTask(void*) {
             primed = false;
         }
         const uint32_t hz = s_toneHz.load();
-        if (!hz && !streaming) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); phase = 0; continue; }
+        if (!hz && !streaming) {
+            if (const uint8_t volume = s_clickRequest.exchange(0)) { playClick(volume); continue; }
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            phase = 0;
+            continue;
+        }
+        s_clickRequest = 0;  // no click over a tone or a stream
         int n = 0;
         uint32_t tail = s_tail.load();
         if (streaming) {
@@ -107,8 +154,21 @@ void soundTask(void*) {
         }
         if (n) s_tail.store(tail + n);
         size_t written = 0;
-        // Paced by the DMA ring: blocks until there is room.
-        i2s_channel_write(s_tx, s_toneBuffer, TONE_FRAMES * 2 * sizeof(int32_t), &written, 100);
+        // Paced by the DMA ring: blocks until there is room. The timeout keeps
+        // a missing clock (the chip not answering) from holding the task for good.
+        esp_err_t wr = ESP_FAIL;
+        if (s_i2sReleased.load()) { delay(20); continue; }
+        if (xSemaphoreTake(s_i2sMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+            if (s_tx) wr = i2s_channel_write(s_tx, s_toneBuffer, TONE_FRAMES * 2 * sizeof(int32_t), &written, 100);
+            xSemaphoreGive(s_i2sMutex);
+        }
+        static int stalled = 0;
+        if (written) stalled = 0;
+        if (wr != ESP_OK) {
+            ++s_i2sTimeouts;
+            if (!written) { delay(15); if (++stalled == 15) s_noClock = true; }
+        }
+        s_i2sFrames += written / (2 * sizeof(int32_t));
     }
 }
 
@@ -145,7 +205,7 @@ bool startI2s();
 void buildClick();
 
 // --- The audio chip's UART: one task owns it --------------------------------
-enum Request : uint8_t { REQ_SCAN, REQ_CONNECT, REQ_RECONNECT, REQ_FORGET };
+enum Request : uint8_t { REQ_SCAN, REQ_CONNECT, REQ_RECONNECT, REQ_FORGET, REQ_RAW, REQ_SPEAKER };
 struct Message { Request request; char address[13]; char name[40]; };
 struct Device { String address, name; };
 QueueHandle_t s_requests = nullptr;
@@ -156,11 +216,20 @@ String s_savedAddress, s_savedName;
 std::atomic<uint32_t> s_devicesRevision{0};
 std::atomic<uint8_t> s_mode{0};          // the chip's mode, from "SET MODE n"
 std::atomic<bool> s_earbuds{false};      // connected, sound goes there
+// The chip's own view of the link: it reconnects remembered earbuds by itself
+// when it enters mode 2 ("RECONNECT DEVICE NAME", then "CONNECT SUCCESS").
+std::atomic<bool> s_linkUp{false};
+std::atomic<bool> s_reconnecting{false};  // the chip said it is reconnecting
+String s_reconnectName;                   // ...these earbuds (chip task only)
+// A scan was made since transmit mode was entered: the chip then stays linked
+// but sends no audio clock (no sound, nothing plays) until the mode is entered again.
+bool s_scanned = false;
 std::atomic<bool> s_scanning{false};
 std::atomic<bool> s_connectResult{false}, s_connectDone{false};
 std::atomic<bool> s_dropped{false};      // earbuds went away: back to the speaker
 uint32_t s_transmitUntil = 0;            // mode 2 kept after a scan, for a pick
 String s_rx;
+uint32_t s_lines = 0;  // lines the chip has sent (chip task only)
 String s_rdata;  // the calibration record read back ("V1|-1650|panel")
 
 void lockStrings() {
@@ -176,6 +245,7 @@ void setStatus(const String& text) {
 }
 
 void handleLine(const String& line) {
+    ++s_lines;
     Serial.printf("Metalio audio chip: %s\n", line.c_str());
     if (line.startsWith("AT+RDATA=470,")) { s_rdata = line.substring(13); return; }
     int at = line.indexOf("SET MODE ");
@@ -192,14 +262,21 @@ void handleLine(const String& line) {
         return;
     }
     if (line.indexOf("INQ COMPLETE") >= 0) { s_scanning = false; return; }
-    if (line.indexOf("CONNECT SUCCESS") >= 0) { s_connectResult = true; s_connectDone = true; return; }
+    if (line.indexOf("SLC CONNECT") >= 0) return;  // the hands-free link, after the main one
+    at = line.indexOf("RECONNECT DEVICE NAME:");
+    if (at >= 0) { s_reconnectName = line.substring(at + 22); s_reconnectName.trim(); s_reconnecting = true; return; }
+    if (line.indexOf("CONNECT SUCCESS") >= 0) { s_linkUp = true; s_connectResult = true; s_connectDone = true; return; }
     if (line.indexOf("CONNECT TIMEOUT") >= 0) { s_connectResult = false; s_connectDone = true; return; }
-    // The vendor firmware names no disconnect message: any DISCONNECT that is
-    // not about the call (SCO) link means the earbuds have gone.
-    if (line.indexOf("DISCONNECT") >= 0 && line.indexOf("SCO") < 0 && s_earbuds) {
-        s_earbuds = false;
-        s_dropped = true;
-    }
+    // The vendor firmware names no disconnect message: any DISCON (seen:
+    // "REMOTE DISCON") that is not about the call (SCO) link means the earbuds
+    // have gone.
+    // ("DISCON" itself holds the letters SCO: look for them outside it.)
+    if (line.indexOf("DISCON") < 0) return;
+    String rest = line;
+    rest.replace("DISCON", "");
+    if (rest.indexOf("SCO") >= 0) return;
+    s_linkUp = false;
+    if (s_earbuds.exchange(false)) s_dropped = true;
 }
 
 // Reads whatever the chip has sent, handling each complete line.
@@ -235,10 +312,23 @@ template <typename F> bool waitFor(uint32_t ms, F done) {
 // Mode 1: the speaker (I2S in). Mode 2: transmit to Bluetooth earbuds.
 bool setMode(uint8_t mode) {
     s_mode = 0;
+    // Any change of mode drops the link (not always with a DISCON line).
+    s_linkUp = false;
+    s_reconnecting = false;
+    s_reconnectName = "";
+    s_scanned = false;
     send(mode == 2 ? "AT+TX=1" : "AT+RX=2");
-    waitFor(700, [] { return false; });  // the vendor's settle time
-    send(mode == 2 ? "AT+MODE=2" : "AT+MODE=1");
-    return waitFor(1500, [mode] { return s_mode == mode; });
+    // The vendor waits 700 ms here, but on this chip (firmware V1.00) a mode
+    // command that soon after is often ignored with no reply (measured
+    // 2026-12-16). The mode command alone always worked, so wait longer and
+    // repeat it until the chip confirms.
+    waitFor(1500, [] { return false; });
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        send(mode == 2 ? "AT+MODE=2" : "AT+MODE=1");
+        if (waitFor(2500, [mode] { return s_mode == mode; })) return true;
+        Serial.printf("Metalio audio chip: no reply to mode %u (attempt %d)\n", mode, attempt + 1);
+    }
+    return false;
 }
 
 void useSpeaker(const char* why) {
@@ -247,13 +337,33 @@ void useSpeaker(const char* why) {
     setStatus(why);
 }
 
+// In transmit mode: true once the earbuds are linked. Entering the mode makes
+// the chip reconnect its last earbuds by itself; a connect command sent over
+// that fails, so it is sent only when that does not come, or is for others.
+bool linkTo(const String& address, const String& name) {
+    waitFor(3000, [] { return s_linkUp.load() || s_reconnecting.load(); });
+    if (s_reconnecting && !s_linkUp) waitFor(6000, [] { return s_linkUp.load(); });
+    const bool others = s_reconnectName.length() && name.length() && s_reconnectName != name;
+    if (s_linkUp && !others) return true;
+    s_connectDone = false;
+    send(("AT+CONNECT=" + address).c_str());
+    return waitFor(15000, [] { return s_connectDone.load(); }) && s_connectResult;
+}
+
 bool connectTo(const String& address, const String& name) {
     if (s_mode != 2 && !setMode(2)) { useSpeaker("Bluetooth audio unavailable"); return false; }
     setStatus("Connecting to " + (name.length() ? name : address) + "...");
-    s_connectDone = false;
-    send(("AT+CONNECT=" + address).c_str());
-    if (waitFor(15000, [] { return s_connectDone.load(); }) && s_connectResult) {
+    const bool scanned = s_scanned;
+    bool linked = linkTo(address, name);
+    if (linked && scanned) {
+        // After a scan the chip is linked (and now paired) but sends no audio
+        // clock: enter transmit mode afresh. It reconnects these earbuds.
+        linked = setMode(1) && setMode(2) && linkTo(address, name);
+    }
+    if (linked) {
         s_earbuds = true;
+        // No play command is needed: what is sent on I2S while linked goes
+        // to the earbuds as music (A2DP), at the chip's 16 kHz.
         setStatus("Connected: " + (name.length() ? name : address));
         return true;
     }
@@ -279,6 +389,24 @@ void chipTask(void*) {
     for (int attempt = 0; attempt < 4 && !ok; ++attempt) {
         if (attempt) delay(1000);
         ok = setMode(1);
+        if (ok) break;
+        // Only ignoring mode commands (it does that), or answering nothing?
+        const uint32_t seen = s_lines;
+        send("AT+GVER=1");
+        if (!waitFor(1000, [seen] { return s_lines != seen; })) break;
+    }
+    {
+        // The chip keeps its power across a restart of the ESP32, so one that
+        // has stopped answering (it happens: firmware V1.00) stays that way
+        // until its power is cut. Do that once; "rst" marks the try, so a chip
+        // that still does not answer is left alone until the start after.
+        Preferences prefs;
+        if (prefs.begin("metalio-bt", false)) {
+            const bool tried = prefs.getBool("rst", false);
+            if (!ok || tried) prefs.putBool("rst", !ok && !tried);
+            prefs.end();
+            if (!ok && !tried) s_powerCycleWanted = true;
+        }
     }
     if (ok) {
         buildClick();
@@ -333,6 +461,7 @@ void chipTask(void*) {
                 if (s_mode != 2 && !setMode(2)) { useSpeaker("Bluetooth audio unavailable"); break; }
                 s_scanning = true;
                 setStatus("Looking for Bluetooth audio devices...");
+                s_scanned = true;
                 send("AT+INQUIRING");
                 waitFor(20000, [] { return !s_scanning.load(); });
                 s_scanning = false;
@@ -348,6 +477,12 @@ void chipTask(void*) {
                 unlockStrings();
                 if (address.length() && !s_earbuds) connectTo(address, name);
                 break;
+            case REQ_RAW:  // serial "chip <command>": replies are logged by handleLine
+                send(m.name);
+                break;
+            case REQ_SPEAKER:  // serial "earbuds off": the speaker, earbuds still remembered
+                useSpeaker("Speaker");
+                break;
             case REQ_FORGET:
                 saveEarbuds("", "");
                 useSpeaker("Speaker");
@@ -357,6 +492,18 @@ void chipTask(void*) {
         }
         pumpLines();
         if (s_dropped.exchange(false)) useSpeaker("Earbuds disconnected; using the speaker");
+        static uint32_t healedMs = 0;
+        if (s_noClock.exchange(false) && millis() - healedMs > 30000) {
+            healedMs = millis();
+            Serial.println("Metalio audio chip: no audio clock; entering the mode again");
+            const bool earbuds = s_earbuds.exchange(false);
+            lockStrings();
+            address = s_savedAddress; name = s_savedName;
+            unlockStrings();
+            const bool ok = setMode(1);
+            if (ok && earbuds && address.length()) connectTo(address, name);
+            else setStatus(ok ? "Speaker" : "Audio chip not answering");
+        }
         // A scan left the chip transmitting; nothing was picked: speaker again.
         if (s_transmitUntil && int32_t(millis() - s_transmitUntil) >= 0) {
             s_transmitUntil = 0;
@@ -438,6 +585,7 @@ void begin() {
     if (s_started.exchange(true)) return;
     Serial1.begin(115200, SERIAL_8N1, UART_RX, UART_TX);
     s_lock = xSemaphoreCreateMutex();
+    s_i2sMutex = xSemaphoreCreateMutex();
     s_requests = xQueueCreate(4, sizeof(Message));
     if (!s_requests || xTaskCreate(chipTask, "MetalioAudio", 6144, nullptr, 1, nullptr) != pdPASS) {
         Serial.println("Metalio speaker: no memory for the setup task");
@@ -456,7 +604,7 @@ void tone(unsigned hz, uint8_t volume) {
     if (starting) xTaskNotifyGive(s_toneTask);
 }
 
-void stream(const int16_t* mono, size_t frames, unsigned rate, uint8_t volume) {
+void stream(const int16_t* mono, size_t frames, unsigned rate, uint8_t volume, bool exactRate) {
     static uint8_t reported = 0;  // each reason once
     auto refuse = [](uint8_t bit, const char* why) {
         if (!(reported & bit)) { reported |= bit; Serial.printf("Metalio audio: no game sound: %s\n", why); }
@@ -489,8 +637,10 @@ void stream(const int16_t* mono, size_t frames, unsigned rate, uint8_t volume) {
     if (starting) averageFill = fill;
     averageFill += (float(fill) - averageFill) * 0.04f;
     const int32_t err = int32_t(averageFill) - int32_t((STREAM_LOW + STREAM_HIGH) / 2);
-    const uint32_t out = uint32_t(constrain(int32_t(SAMPLE_RATE) - 8 * err, int32_t(SAMPLE_RATE * 80 / 100),
-                                            int32_t(SAMPLE_RATE * 120 / 100)));
+    // exactRate: the producer paces itself by streamStats(); no nudging.
+    const uint32_t out = exactRate ? SAMPLE_RATE
+                                   : uint32_t(constrain(int32_t(SAMPLE_RATE) - 8 * err, int32_t(SAMPLE_RATE * 80 / 100),
+                                                        int32_t(SAMPLE_RATE * 120 / 100)));
     if (rate >= out * 3 / 2) {
         // Down (Game Boy 44.1 kHz): the average of the inputs in each output.
         for (size_t i = 0; i < frames; ++i) {
@@ -537,19 +687,13 @@ void streamStats(uint32_t& underruns, uint32_t& dropped, uint32_t& buffered) {
     buffered = s_streaming.load() ? s_head.load() - s_tail.load() : 0;
 }
 
-void click(uint8_t volume) {
+void click(uint8_t volume, uint16_t delayMs) {
     if (!s_ready || !s_tx || volume == 0 || s_toneHz.load() || s_streaming.load()) return;
-    volume = min<uint8_t>(volume, 100);
-    if (volume != s_clickVolume) {
-        // Loudness follows the square of the setting, as the vendor's volume.
-        const float gain = float(volume) * volume / 10000.0f;
-        for (int i = 0; i < CLICK_SAMPLES * 2; ++i) s_scaled[i] = int32_t(s_click[i] * gain);
-        s_clickVolume = volume;
-    }
-    size_t written = 0;
-    // The DMA ring holds 90 ms; a short timeout keeps a stalled clock from
-    // ever holding up the interface.
-    i2s_channel_write(s_tx, s_scaled, CLICK_SAMPLES * 2 * sizeof(int32_t), &written, 20);
+    if (!soundTaskReady()) return;
+    // The sound task plays it: never a wait here, whatever the chip's clock does.
+    s_clickDelay = delayMs;
+    s_clickRequest = min<uint8_t>(volume, 100);
+    xTaskNotifyGive(s_toneTask);
 }
 bool earbudsConnected() { return s_earbuds; }
 bool scanning() { return s_scanning; }
@@ -578,6 +722,49 @@ bool device(size_t index, String& address, String& name) {
     if (ok) { address = s_devices[index].address; name = s_devices[index].name; }
     unlockStrings();
     return ok;
+}
+void rawCommand(const String& text) { request(REQ_RAW, "", text); }
+void testSpeaker() { request(REQ_SPEAKER); }
+// Before the chip's rail is cut: stop the UART and I2S and float their pins.
+void releasePins() {
+    if (s_i2sMutex && xSemaphoreTake(s_i2sMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+        s_i2sReleased = true;  // the sound task stays off the link
+        if (s_tx) { i2s_channel_disable(s_tx); i2s_del_channel(s_tx); s_tx = nullptr; }
+        xSemaphoreGive(s_i2sMutex);
+    }
+    Serial1.end();
+    for (int pin : {UART_TX, UART_RX, AUDIO_BCLK, AUDIO_WS, AUDIO_DOUT}) pinMode(pin, INPUT);
+}
+bool powerCycleWanted() { return s_powerCycleWanted.load(); }
+// Call from the main loop only (between screen updates: the rail also feeds
+// the panel's power chip). As the vendor's Bluetooth reset: the rail off for
+// 3 s, the motor (fed by it) draining it; a shorter cut without the motor
+// left the chip as it was. Then a restart sets every rail up again.
+void powerCycleChip() {
+    Serial.println("Metalio audio chip: cutting its power, then restarting");
+    Serial.flush();
+    DisplayMgr::getInstance().getDisplay().hibernate();  // the panel's supplies off first
+    releasePins();  // nothing may feed the chip through its pins
+    MetalioBoard::setOutput(MetalioBoard::PIN_AMP, false);
+    MetalioBoard::setOutput(MetalioBoard::PIN_RADIO_POWER, false);
+    MetalioBoard::setOutput(MetalioBoard::PIN_MOTOR, true);
+    delay(3000);
+    MetalioBoard::setOutput(MetalioBoard::PIN_MOTOR, false);
+    ESP.restart();
+}
+uint32_t outputRate() { return SAMPLE_RATE; }
+void printDiagnostics() {
+    static uint32_t lastMs = 0, lastFrames = 0;
+    const uint32_t now = millis(), frames = s_i2sFrames.load();
+    const float secs = lastMs ? (now - lastMs) / 1000.0f : 0;
+    // Frames per second written since the last call: the chip's clock (16000
+    // while sound plays; 0 with timeouts counting up means it sends none).
+    Serial.printf("Audio: mode %u, earbuds %d, streaming %d, buffered %u, I2S %.0f frames/s, timeouts %u, "
+                  "clicks %u (%u cut short)\n",
+                  unsigned(s_mode), int(s_earbuds.load()), int(s_streaming.load()),
+                  unsigned(s_head.load() - s_tail.load()), secs > 0 ? (frames - lastFrames) / secs : 0.0f,
+                  unsigned(s_i2sTimeouts.load()), unsigned(s_clicks.load()), unsigned(s_clicksCut.load()));
+    lastMs = now; lastFrames = frames;
 }
 String bluetoothStatus() {
     lockStrings();

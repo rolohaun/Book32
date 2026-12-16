@@ -1,3 +1,4 @@
+#include "TouchFeedback.h"
 #include "AppTodo.h"
 #include "SoundMgr.h"
 #include "DisplayMgr.h"
@@ -270,6 +271,7 @@ void AppTodo::drawTodoList() {
                 if (y > screenH - 80) break;
 
                 bool isSelected = (idx == _selectedIndex);
+                TouchFeedback::add(0, y, screenW, ITEM_HEIGHT);
                 if (isSelected) {
                     display.fillRect(0, y, screenW, ITEM_HEIGHT, GxEPD_BLACK);
                 }

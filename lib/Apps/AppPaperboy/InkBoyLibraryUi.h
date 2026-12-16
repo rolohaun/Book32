@@ -6,6 +6,7 @@
 #include "RomFormat.h"
 #include "PadMapping.h"
 #include "AppHeader.h"
+#include "TouchFeedback.h"
 namespace InkBoyLibraryUi {
 #if INKADE_INKBOY_VIDEO
 // 480x800 portrait.
@@ -85,18 +86,22 @@ inline void header(Adafruit_GFX& d,uint8_t mask,InkSystem selected,unsigned coun
     const AppHeader::Rect hb=AppHeader::button();
     d.fillScreen(1);AppHeader::drawButton(d,AppHeader::HOME);
     for(int i=0;i<2;i++)d.drawRoundRect(CONTROLS_X+i,hb.y+i,CONTROLS_W-2*i,hb.h-2*i,10,0);
+    TouchFeedback::add(CONTROLS_X,hb.y,CONTROLS_W,hb.h,10);
     center(d,"Controls >",CONTROLS_X,hb.y+(hb.h-16)/2,CONTROLS_W);
 #else
     const AppHeader::Rect hb=AppHeader::button();
     d.fillScreen(1);AppHeader::drawButton(d,AppHeader::HOME);
 #if defined(BOARD_SEEED_STICKY)
+    TouchFeedback::add(SETTINGS_X,hb.y,RIGHT-SETTINGS_X,hb.h,8);
     d.drawRoundRect(SETTINGS_X,hb.y,RIGHT-SETTINGS_X,hb.h,8,0);center(d,"Display >",SETTINGS_X,hb.y+(hb.h-16)/2,RIGHT-SETTINGS_X);
 #endif
+    TouchFeedback::add(CONTROLS_X,hb.y,CONTROLS_W,hb.h,8);
     d.drawRoundRect(CONTROLS_X,hb.y,CONTROLS_W,hb.h,8,0);center(d,"Controls >",CONTROLS_X,hb.y+(hb.h-16)/2,CONTROLS_W);
 #endif
     text(d,"Inkade",LEFT,91,4);text(d,"Your games, one place.",LEFT+2,138,2);
     int left=LEFT,w=tabWidth(mask);char label[24];
     for(int i=INK_SYSTEM_GB;i<=INK_SYSTEM_ARDUBOY;i++)if(mask&(1<<i)){
+        TouchFeedback::add(left,TAB_Y,w,TAB_H,10);
         if(i==selected)d.fillRoundRect(left,TAB_Y,w,TAB_H,10,0);
         else d.drawRoundRect(left,TAB_Y,w,TAB_H,10,0);
         center(d,inkSystemName((InkSystem)i),left,TAB_Y+(TAB_H-16)/2,w,2,i==selected?1:0);left+=w+8;
@@ -105,6 +110,7 @@ inline void header(Adafruit_GFX& d,uint8_t mask,InkSystem selected,unsigned coun
 }
 inline void card(Adafruit_GFX& d,unsigned row,const char* name,const char* detail){
     int y=ROW_Y+row*ROW_STEP;
+    TouchFeedback::add(LEFT,y,CONTENT_W,ROW_H,10);
     d.drawRoundRect(LEFT,y,CONTENT_W,ROW_H,10,0);
     // A crisp outlined cartridge motif, no external artwork/downloads.
     const int top=y+CARD_ART_DY;
@@ -118,7 +124,7 @@ inline void card(Adafruit_GFX& d,unsigned row,const char* name,const char* detai
     text(d,detail,84,y+ROW_H-26-(SMALL_TEXT-1)*6,SMALL_TEXT);text(d,">",RIGHT-26,y+ROW_H-26,2);
 }
 inline void footer(Adafruit_GFX& d,unsigned page,unsigned pages,const char* message){
-    for(int i=0;i<3;i++)d.drawRoundRect(navX(i),NAV_Y,NAV_W,NAV_H,9,0);
+    for(int i=0;i<3;i++){d.drawRoundRect(navX(i),NAV_Y,NAV_W,NAV_H,9,0);TouchFeedback::add(navX(i),NAV_Y,NAV_W,NAV_H,9);}
     const int navDy=SMALL_TEXT>1?NAV_BIG_DY:NAV_SMALL_DY;
     center(d,page?"< Previous":"First",navX(0),NAV_Y+navDy,NAV_W,SMALL_TEXT);
     center(d,"Rescan",navX(1),NAV_Y+NAV_BIG_DY,NAV_W);
@@ -146,6 +152,7 @@ inline void controls(Adafruit_GFX& d,const char* const* values,bool keyboard,int
     text(d,"Controls",LEFT,CTRL_Y-86,4);text(d,keyboard?"Keyboard keys in games":"Gamepad buttons in games",LEFT+2,CTRL_Y-40,2);
     for(int row=0;row<CONTROL_ROWS;row++){
         const int y=CTRL_Y+row*CTRL_STEP,textY=y+(CTRL_H-16)/2;
+        TouchFeedback::add(LEFT,y,CONTENT_W,CTRL_H,10);
         if(row==PadMapping::ACTION_COUNT){
             d.drawRoundRect(LEFT,y,CONTENT_W,CTRL_H,10,0);center(d,"Reset to defaults",LEFT,textY,CONTENT_W);
         }else if(row==capture){

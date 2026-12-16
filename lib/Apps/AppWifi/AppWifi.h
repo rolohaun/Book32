@@ -38,6 +38,7 @@ private:
         METALIO_KEYS,      // Metalio: the keys' layout beside the screen
         METALIO_KEY_PICK,  // Metalio: the actions for one key
         METALIO_AUDIO,     // Metalio: Bluetooth earbuds or speaker
+        BLUETOOTH,         // Metalio: the gamepad and the earbuds, in one place
         GAMEPAD,
         NETWORK_LIST,
         PASSWORD_KEYBOARD,
@@ -88,14 +89,31 @@ private:
     void drawMetalioKeys();
     void drawMetalioKeyPick();
     int _pickKey = 0;
-    String _keysPadSignature;  // gamepad state last drawn on the Buttons layout
     void drawMetalioAudio();
     void metalioAudioTouch(int row);
     String metalioAudioSignature();
+    void openBluetooth();
+    void drawBluetooth();
+    String _bluetoothSignature;           // Bluetooth page state last drawn
     String _audioSignature;               // earbuds page state last drawn
     std::vector<String> _audioAddresses;  // found devices, in drawn row order
     std::vector<String> _audioNames;
 #endif
+    // A pop-up list over the page: one tap chooses a setting's value, instead
+    // of stepping through the values tap by tap.
+    enum Picker {
+        PICK_NONE, PICK_SLEEP_TIMEOUT, PICK_SLEEP_SCREEN, PICK_READING_SIZE,
+        PICK_BRIGHTNESS, PICK_FRONT_BUTTON, PICK_SIDE_BUTTON  // LILYGO: Light & buttons
+    };
+    Picker _picker = PICK_NONE;
+    String _pickerTitle;
+    std::vector<String> _pickerOptions;
+    int _pickerCurrent = -1;  // the option that is set now, or -1
+    void openPicker(Picker picker);
+    void closePicker();
+    void pickerTouch(uint16_t x, uint16_t y);
+    void applyPick(int index);
+    void drawPicker();  // inside a page's drawing, last
     void loadDeviceSettings();
     void saveSleepSettings();
     void saveReaderSettings();
@@ -110,8 +128,7 @@ private:
     void drawGamepad();
     void gamepadTouch(int row);
     void openGamepad();
-    // Back from the gamepad page: Settings, or the Metalio's Buttons layout
-    // (which holds its entry, as home row 6 is Buttons there).
+    // Back from the gamepad page: Settings, or the Metalio's Bluetooth page.
     void closeGamepad();
     std::vector<String> _padAddresses;   // found pads, in drawn row order
     String _padSignature;                // last drawn gamepad page state

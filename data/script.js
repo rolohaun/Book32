@@ -7,6 +7,8 @@ let romMaxBytes = 0;
 let romUploading = false;
 let romDeleting = false;
 let romListRequest = 0;
+let musicSupported = false;
+let musicBusy = false;
 
 function updateRomControls() {
     const busy = romUploading || romDeleting;
@@ -18,6 +20,7 @@ function updateRomControls() {
 
 function showTab(tabId) {
     if (tabId === 'games' && !romUploadsSupported) return;
+    if (tabId === 'music' && !musicSupported) return;
     document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
     document.querySelectorAll('.nav-links button').forEach(el => el.classList.remove('active'));
 
@@ -31,6 +34,8 @@ function showTab(tabId) {
         getReaderProgress();
     } else if (tabId === 'games') {
         fetchRoms();
+    } else if (tabId === 'music') {
+        fetchMusic();
     } else if (tabId === 'klipper') {
         switchDeviceApp('Klipper');
     } else if (tabId === 'todo') {
@@ -70,6 +75,10 @@ async function getMetalioControls() {
         set('metalio-warmth', data.warmth); showMetalioWarmth();
         set('metalio-volume', data.volume);
         document.getElementById('metalio-volume-label').textContent = data.volume ? `${data.volume}%` : 'Off';
+        // Firmware before the touch sound had its own volume: the one volume.
+        const touchVolume = Number.isInteger(data.touchVolume) ? data.touchVolume : data.volume;
+        set('metalio-touch-volume', touchVolume);
+        document.getElementById('metalio-touch-volume-label').textContent = touchVolume ? `${touchVolume}%` : 'Off';
         set('metalio-vibrate', Number.isInteger(data.vibration) ? data.vibration : (data.vibrate ? 2 : 0));
         showMetalioVibration();
         const list = document.getElementById('metalio-keys');
@@ -106,6 +115,7 @@ async function saveMetalioControls() {
                 brightness: Number(document.getElementById('metalio-brightness').value),
                 warmth: Number(document.getElementById('metalio-warmth').value),
                 volume: Number(document.getElementById('metalio-volume').value),
+                touchVolume: Number(document.getElementById('metalio-touch-volume').value),
                 vibration: Number(document.getElementById('metalio-vibrate').value),
                 keys,
             })
@@ -186,6 +196,8 @@ function getApps() {
             document.getElementById('app-klipper').checked = data.klipper === true;
             document.getElementById('app-inkade').checked = data.inkade === true;
             document.getElementById('app-inkade-choice').classList.toggle('hidden', data.inkadeAvailable !== true);
+            document.getElementById('app-music').checked = data.music === true;
+            document.getElementById('app-music-choice').classList.toggle('hidden', data.musicAvailable !== true);
         })
         .catch(error => console.error('Error loading apps:', error));
 }
@@ -201,6 +213,7 @@ function saveApps() {
             todo: document.getElementById('app-todo').checked,
             klipper: document.getElementById('app-klipper').checked,
             inkade: document.getElementById('app-inkade').checked,
+            music: document.getElementById('app-music').checked,
         }),
     })
         .then(response => response.json())
@@ -220,7 +233,7 @@ function getSoundSettings() {
         .then(response => response.json())
         .then(data => {
             const card = document.getElementById('sound-settings-card');
-            // The Metalio sets its touch sound volume in its own card.
+            // The Metalio sets its volumes in its own card.
             if (card) card.classList.toggle('hidden', data.supported === false || metalioControlsSupported);
             if (data.enabled !== undefined) {
                 setRadioValue('sound-enabled', String(data.enabled));
@@ -289,6 +302,9 @@ async function fetchStatus() {
         if (newlyMetalio) getMetalioControls();
         romMaxBytes = Number(data.romMaxBytes) || 0;
         document.getElementById('games-nav').classList.toggle('hidden', !romUploadsSupported);
+        musicSupported = data.music === true;
+        document.getElementById('music-nav').classList.toggle('hidden', !musicSupported);
+        document.getElementById('music').classList.toggle('hidden', !musicSupported);
         // Tabs for apps that are not installed.
         if (data.apps) {
             document.getElementById('klipper-nav').classList.toggle('hidden', data.apps.klipper !== true);
@@ -396,6 +412,107 @@ async function performUpdate() {
 
     fetch('/api/update/all', { method: 'POST' });
     alert("Update started. The device will reboot when complete. This page will stop responding during the update.");
+}
+
+// === Metalio Music app: MP3s in /music ===
+function updateMusicControls() {
+    document.getElementById('music-file').disabled = musicBusy;
+    document.getElementById('music-upload-button').disabled = musicBusy;
+    document.getElementById('music-refresh-button').disabled = musicBusy;
+    document.querySelectorAll('.music-delete').forEach(button => button.disabled = musicBusy);
+}
+
+async function fetchMusic() {
+    if (!musicSupported) return;
+    const list = document.getElementById('music-list');
+    list.textContent = 'Loading…';
+    try {
+        const response = await fetch('/api/music');
+        const data = await response.json();
+        list.replaceChildren();
+        const songs = (data.songs || []).sort((a, b) => a.name.localeCompare(b.name));
+        if (!songs.length) list.textContent = 'No songs yet. Upload some MP3 files.';
+        for (const song of songs) {
+            const row = document.createElement('div'); row.className = 'rom-row';
+            const name = document.createElement('span'); name.textContent = song.name.replace(/\.mp3$/i, '');
+            const size = document.createElement('small'); size.textContent = formatFileSize(song.size);
+            const actions = document.createElement('div'); actions.className = 'rom-actions';
+            const remove = document.createElement('button');
+            remove.type = 'button'; remove.className = 'btn danger-outline music-delete';
+            remove.textContent = 'Delete'; remove.setAttribute('aria-label', `Delete ${song.name}`);
+            remove.disabled = musicBusy;
+            remove.onclick = () => deleteMusic(song.name);
+            actions.append(size, remove); row.append(name, actions); list.append(row);
+        }
+    } catch (error) {
+        list.textContent = 'Could not load the songs. Check the connection and try again.';
+    }
+}
+
+async function deleteMusic(name) {
+    if (musicBusy || !confirm(`Delete "${name}" from the SD card?`)) return;
+    musicBusy = true; updateMusicControls();
+    const status = document.getElementById('music-status');
+    try {
+        const response = await fetch('/api/music/delete?name=' + encodeURIComponent(name), { method: 'DELETE' });
+        if (!response.ok) throw new Error(await response.text());
+        status.textContent = `Deleted ${name}.`; status.style.color = 'var(--accent)';
+    } catch (error) {
+        status.textContent = 'Delete failed: ' + (error.message || 'connection lost'); status.style.color = 'var(--danger)';
+    } finally {
+        musicBusy = false; updateMusicControls();
+        fetchMusic();
+    }
+}
+
+function uploadOneSong(file, onProgress) {
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/books/upload?dir=music'); xhr.timeout = 600000;
+        xhr.upload.onprogress = event => { if (event.lengthComputable) onProgress(event.loaded / event.total); };
+        xhr.onload = () => xhr.status === 200 ? resolve() : reject(new Error(xhr.responseText || `Upload failed (${xhr.status})`));
+        xhr.onerror = () => reject(new Error('Connection lost'));
+        xhr.ontimeout = () => reject(new Error('Upload timed out'));
+        const body = new FormData(); body.append('file', file); xhr.send(body);
+    });
+}
+
+async function uploadMusic() {
+    if (!musicSupported || musicBusy) return;
+    const input = document.getElementById('music-file');
+    const status = document.getElementById('music-status');
+    const progress = document.getElementById('music-progress');
+    const files = [...input.files].filter(f => /\.mp3$/i.test(f.name));
+    if (!files.length) { status.textContent = 'Choose one or more .mp3 files first.'; status.style.color = 'var(--danger)'; return; }
+    musicBusy = true; updateMusicControls();
+    progress.value = 0; progress.classList.remove('hidden');
+    const total = files.reduce((sum, f) => sum + f.size, 0);
+    let done = 0, saved = 0;
+    const failed = [];
+    for (const [i, file] of files.entries()) {
+        status.style.color = 'var(--accent)';
+        try {
+            await uploadOneSong(file, part => {
+                progress.value = Math.round((done + part * file.size) * 100 / total);
+                status.textContent = `Uploading ${i + 1} of ${files.length}: ${file.name} (${Math.round(part * 100)}%)`;
+            });
+            saved++;
+        } catch (error) {
+            failed.push(`${file.name}: ${error.message}`);
+        }
+        done += file.size;
+    }
+    progress.value = 100;
+    musicBusy = false; updateMusicControls();
+    if (failed.length) {
+        status.textContent = `Saved ${saved} of ${files.length}. Failed: ${failed.join('; ')}`;
+        status.style.color = 'var(--danger)';
+    } else {
+        status.textContent = `Saved ${saved} song${saved === 1 ? '' : 's'} to /music. Reopen Music on the device to see them.`;
+        status.style.color = 'var(--accent)';
+        input.value = '';
+    }
+    fetchMusic();
 }
 
 // === LILYGO-only Game ROM Management ===

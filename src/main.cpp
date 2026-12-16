@@ -30,6 +30,9 @@
 #include "../Apps/AppReader/AppReader.h"
 #include "../Apps/AppKlipper/AppKlipper.h"
 #include "../Apps/AppTodo/AppTodo.h"
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#include "../Apps/AppMusic/AppMusic.h"
+#endif
 #if BOOK32_HAS_TOUCH
 #include "../Apps/AppWifi/AppWifi.h"
 #endif
@@ -284,6 +287,9 @@ void setup() {
 #endif
 #if BOOK32_HAS_INKBOY
     if (selection.enabled(AppSelection::INKADE)) appMgr.registerApp(new AppPaperboy());
+#endif
+#if BOOK32_HAS_MUSIC
+    if (selection.enabled(AppSelection::MUSIC)) appMgr.registerApp(new AppMusic());
 #endif
     if (!selection.launcher()) appMgr.setHome(1);  // the eReader's library
 

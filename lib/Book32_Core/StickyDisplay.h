@@ -21,6 +21,15 @@ public:
     void firstPage();
     bool nextPage();
     void refresh(bool partialUpdateMode = false);
+    // Clears the drawing, and with it the list of buttons on it (TouchFeedback.h).
+    void fillScreen(uint16_t color);
+    // Touch feedback: whether a quick partial refresh can be done now (not
+    // during a game, a live gesture or over a grayscale picture), and how
+    // many refreshes there have been.
+    bool quickRefreshOk() const { return _previousBuffer && !_gaming && !_live && !_forceFullRefresh && !_pagePending; }
+    uint32_t refreshCount() const { return _refreshCount; }
+    // For a moment's feedback (TouchFeedback); here the panel's own partial update.
+    void quickRefresh() { if (quickRefreshOk()) refresh(true); }
     void clearScreen(uint8_t value = 0xFF);
     void hibernate();
 
@@ -69,6 +78,7 @@ private:
     bool _partialWindow = false;
     bool _pagePending = false;
     bool _forceFullRefresh = false;
+    uint32_t _refreshCount = 0;
 
     // Game video state, allocated on first use and kept for later games.
     bool _gaming = false;

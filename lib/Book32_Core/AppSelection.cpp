@@ -16,7 +16,7 @@ AppSelection& AppSelection::getInstance() {
 }
 
 uint8_t AppSelection::available() {
-    return TODO | KLIPPER | (BOOK32_HAS_INKBOY ? INKADE : 0);
+    return TODO | KLIPPER | (BOOK32_HAS_INKBOY ? INKADE : 0) | (BOOK32_HAS_MUSIC ? MUSIC : 0);
 }
 
 void AppSelection::begin() {

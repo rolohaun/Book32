@@ -1,4 +1,5 @@
 #include "AppWifi.h"
+#include "TouchFeedback.h"
 #include "AppHeader.h"
 #include "ReaderFontSize.h"
 
@@ -53,13 +54,21 @@ constexpr int SETTINGS_ROW_HEIGHT = UY(82);
 constexpr int SETTINGS_CARD_HEIGHT = UY(74);
 // The Wi-Fi list's Rescan button, under the header on the right.
 constexpr int RESCAN_TOP = AppHeader::height() + UY(8), RESCAN_H = UY(52);
-#if BOOK32_HAS_GAMEPAD || defined(BOARD_METALIO_EINK4_PLUS)
-constexpr int SETTINGS_HOME_ROWS = 7;  // row 6: gamepad, or the Metalio's Buttons
+#if defined(BOARD_METALIO_EINK4_PLUS)
+constexpr int SETTINGS_HOME_ROWS = 8;  // row 6: Buttons, row 7: Bluetooth (gamepad and earbuds)
+// Eight rows need the home list to start higher (its status line moves up too).
+constexpr int HOME_TOP = UY(130), HOME_STATUS_Y = UY(112);
+#elif BOOK32_HAS_GAMEPAD
+constexpr int SETTINGS_HOME_ROWS = 7;  // row 6: gamepad
 #else
 constexpr int SETTINGS_HOME_ROWS = 6;  // no Bluetooth gamepad row
 #endif
+#if !defined(BOARD_METALIO_EINK4_PLUS)
+constexpr int HOME_TOP = SETTINGS_TOP, HOME_STATUS_Y = UY(132);
+#endif
 #if defined(BOARD_METALIO_EINK4_PLUS)
-constexpr int LIGHT_ROWS = 6;          // light, brightness, warmth, sound, vibration, Bluetooth audio
+constexpr int LIGHT_ROWS = 6;          // light, brightness, warmth, touch sound, game and music volume, vibration
+constexpr int BLUETOOTH_ROWS = 2;      // gamepad, earbuds
 constexpr int AUDIO_FIXED_ROWS = 3;    // find, remembered earbuds, forget; then found devices
 // The - and + buttons at the right end of a stepper card.
 constexpr int STEP_W = UX(64), STEP_GAP = UX(12);
@@ -89,6 +98,7 @@ String fittedText(FontMgr& fontMgr, const String& value, int width, int fontSize
 void drawCenteredButton(Book32Display& display, FontMgr& fontMgr, int x, int y,
                         int width, int height, const char* label, bool filled = false,
                         int fontSize = F_SMALL) {
+    TouchFeedback::add(x, y, width, height);
     if (filled) display.fillRect(x, y, width, height, GxEPD_BLACK);
     else display.drawRect(x, y, width, height, GxEPD_BLACK);
     uint16_t color = filled ? GxEPD_WHITE : GxEPD_BLACK;
@@ -109,6 +119,7 @@ void drawSignalBars(Book32Display& display, int x, int y, int32_t rssi) {
 void drawSettingCard(Book32Display& display, FontMgr& fontMgr, int y,
                      const char* label, const String& value, bool arrow = true) {
     display.drawRoundRect(UX(10), y, display.width() - UX(20), SETTINGS_CARD_HEIGHT, US(8), GxEPD_BLACK);
+    TouchFeedback::add(UX(10), y, display.width() - UX(20), SETTINGS_CARD_HEIGHT, US(8));
     fontMgr.drawText(display, label, UX(25), y + UY(33), F_BODY, GxEPD_BLACK);
     String clipped = fittedText(fontMgr, value, display.width() - UX(50), F_SMALL);
     fontMgr.drawText(display, clipped.c_str(), UX(25), y + UY(65), F_SMALL, GxEPD_BLACK);
@@ -121,10 +132,10 @@ void drawPageHeader(Book32Display& display, FontMgr&, const char* title, AppHead
     AppHeader::draw(display, title, kind);
 }
 
-void drawPageStatus(Book32Display& display, FontMgr& fontMgr, const String& text) {
+void drawPageStatus(Book32Display& display, FontMgr& fontMgr, const String& text, int y = UY(132)) {
     if (!text.length()) return;
     String status = fittedText(fontMgr, text, display.width() - UX(30), F_SMALL);
-    fontMgr.drawTextCentered(display, status.c_str(), UY(132), F_SMALL, GxEPD_BLACK);
+    fontMgr.drawTextCentered(display, status.c_str(), y, F_SMALL, GxEPD_BLACK);
 }
 
 // Row of a settings list at y, or -1 (the gaps between cards are not rows).
@@ -132,6 +143,27 @@ int settingsRowAt(uint16_t y) {
     if (y < SETTINGS_TOP) return -1;
     if ((y - SETTINGS_TOP) % SETTINGS_ROW_HEIGHT >= SETTINGS_CARD_HEIGHT) return -1;
     return (y - SETTINGS_TOP) / SETTINGS_ROW_HEIGHT;
+}
+
+// Settings home rows keep their numbers (0 Wi-Fi ... 7 Bluetooth); on the
+// Metalio, Bluetooth is shown second, right under Wi-Fi.
+int homeSlot(int row) {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    return row == 7 ? 1 : row >= 1 ? row + 1 : row;
+#else
+    return row;
+#endif
+}
+int homeRowY(int row) { return HOME_TOP + SETTINGS_ROW_HEIGHT * homeSlot(row); }
+
+// The home row at y (its number, not its place), or -1.
+int homeRowAt(uint16_t y) {
+    if (y < HOME_TOP) return -1;
+    if ((y - HOME_TOP) % SETTINGS_ROW_HEIGHT >= SETTINGS_CARD_HEIGHT) return -1;
+    const int slot = (y - HOME_TOP) / SETTINGS_ROW_HEIGHT;
+    for (int row = 0; row < SETTINGS_HOME_ROWS; ++row)
+        if (homeSlot(row) == slot) return row;
+    return -1;
 }
 
 #if defined(BOARD_METALIO_EINK4_PLUS)
@@ -149,6 +181,49 @@ int stepperAt(uint16_t x) {
     return 0;
 }
 #endif
+
+// --- Pop-up lists (AppWifi::openPicker) ---------------------------------------
+constexpr int SLEEP_TIMEOUT_CHOICES[] = {0, 1, 5, 10, 15, 30, 60};  // minutes; 0 = never
+// A few reading sizes; the menu inside a book sets any size.
+constexpr int READING_SIZE_CHOICES[] = {18, 24, 28, 32, 35, 40, 48, 56, 64, 72, 80};
+constexpr SleepScreen SLEEP_SCREEN_CHOICES[] = {SleepScreen::COVER_AND_MESSAGE, SleepScreen::COVER_ONLY,
+                                                SleepScreen::MESSAGE_ONLY};
+#if BOOK32_PARALLEL_EPD && !defined(BOARD_METALIO_EINK4_PLUS)
+constexpr int BRIGHTNESS_CHOICES[] = {10, 25, 50, 75, 100};
+#endif
+
+String sleepTimeoutLabel(int minutes) {
+    return minutes == 0 ? String("Off") : String(minutes) + (minutes == 1 ? " minute" : " minutes");
+}
+
+struct PickerRect {
+    int x, y, w, h;
+    bool contains(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+};
+// The list's box, centred on the page: a title, the options (two columns
+// when there are many), then Cancel.
+struct PickerLayout {
+    int cols, rows, pad, gap, optionW, optionH, top;
+    PickerRect box;
+    PickerLayout(int screenW, int screenH, int count) {
+        cols = count > 7 ? 2 : 1;
+        rows = (count + cols - 1) / cols;
+        pad = UX(16);
+        gap = UY(8);
+        optionH = UY(58);
+        const int titleH = UY(62);
+        box.x = UX(20);
+        box.w = screenW - UX(40);
+        box.h = titleH + rows * (optionH + gap) + UY(8) + optionH + pad;
+        box.y = std::max(AppHeader::height() + UY(8), (screenH - box.h) / 2);
+        top = box.y + titleH;
+        optionW = (box.w - 2 * pad - (cols - 1) * gap) / cols;
+    }
+    PickerRect option(int i) const {
+        return {box.x + pad + (i % cols) * (optionW + gap), top + (i / cols) * (optionH + gap), optionW, optionH};
+    }
+    PickerRect cancel() const { return {box.x + pad, top + rows * (optionH + gap) + UY(8), box.w - 2 * pad, optionH}; }
+};
 
 void drawKeyRow(Book32Display& display, FontMgr& fontMgr, const char* keys,
                 int y, bool uppercase) {
@@ -184,6 +259,7 @@ void AppWifi::start() {
     _uppercase = false;
     _symbols = false;
     _showPassword = false;
+    _picker = PICK_NONE;
     _needsRedraw = true;
     _fullRefresh = true;
     _passwordOnlyRedraw = false;
@@ -217,11 +293,13 @@ void AppWifi::returnToMenu() {
 }
 
 void AppWifi::handleInput(InputAction action) {
+    if (_picker != PICK_NONE) {  // a key closes the list, nothing chosen
+        if (action == INPUT_BACK || action == INPUT_SELECT) closePicker();
+        return;
+    }
     if (action == INPUT_BACK && _view == GAMEPAD) { closeGamepad(); return; }
 #if defined(BOARD_METALIO_EINK4_PLUS)
-    if (action == INPUT_BACK && _view == METALIO_AUDIO) {
-        _view = LIGHT_BUTTONS; _status = ""; _fullRefresh = false; _needsRedraw = true; return;
-    }
+    if (action == INPUT_BACK && _view == METALIO_AUDIO) { openBluetooth(); return; }
 #endif
     if (action == INPUT_BACK && _view != SETTINGS_HOME) { showSettingsHome(); return; }
     if (action == INPUT_SELECT || action == INPUT_BACK) returnToMenu();
@@ -487,9 +565,130 @@ void AppWifi::keyboardRedraw(bool textOnly) {
     _needsRedraw = true;
 }
 
+void AppWifi::openPicker(Picker picker) {
+    _pickerOptions.clear();
+    _pickerCurrent = -1;
+    if (picker == PICK_SLEEP_TIMEOUT) {
+        _pickerTitle = "Sleep timeout";
+        for (int minutes : SLEEP_TIMEOUT_CHOICES) {
+            if (minutes == _sleepTimeoutMinutes) _pickerCurrent = _pickerOptions.size();
+            _pickerOptions.push_back(sleepTimeoutLabel(minutes));
+        }
+    } else if (picker == PICK_SLEEP_SCREEN) {
+        _pickerTitle = "While asleep, show";
+        for (SleepScreen screen : SLEEP_SCREEN_CHOICES) {
+            if (screen == _sleepScreen) _pickerCurrent = _pickerOptions.size();
+            _pickerOptions.push_back(sleepScreenLabel(screen));
+        }
+    } else if (picker == PICK_READING_SIZE) {
+        _pickerTitle = "Reading size";
+        for (int px : READING_SIZE_CHOICES) {
+            if (px == _fontSizePt) _pickerCurrent = _pickerOptions.size();
+            _pickerOptions.push_back(String(px) + " px");
+        }
+    }
+#if BOOK32_PARALLEL_EPD && !defined(BOARD_METALIO_EINK4_PLUS)
+    else if (picker == PICK_BRIGHTNESS) {
+        _pickerTitle = "Brightness";
+        for (int percent : BRIGHTNESS_CHOICES) {
+            if (percent == LilygoControls::instance().brightness()) _pickerCurrent = _pickerOptions.size();
+            _pickerOptions.push_back(String(percent) + "%");
+        }
+    } else if (picker == PICK_FRONT_BUTTON || picker == PICK_SIDE_BUTTON) {
+        const bool front = picker == PICK_FRONT_BUTTON;
+        _pickerTitle = front ? "Front touch button" : "Side function button";
+        _pickerCurrent = front ? LilygoControls::instance().frontAction() : LilygoControls::instance().sideAction();
+        for (int action = 0; action < LilygoControls::ACTION_COUNT; ++action)
+            _pickerOptions.push_back(LilygoControls::actionName(LilygoControls::Action(action)));
+    }
+#endif
+    if (_pickerOptions.empty()) return;
+    _picker = picker;
+    _fullRefresh = false;
+    _needsRedraw = true;
+}
+
+void AppWifi::closePicker() {
+    _picker = PICK_NONE;
+    _pickerOptions.clear();
+    _fullRefresh = false;
+    _needsRedraw = true;
+}
+
+void AppWifi::applyPick(int index) {
+    if (_picker == PICK_SLEEP_TIMEOUT) {
+        _sleepTimeoutMinutes = SLEEP_TIMEOUT_CHOICES[index];
+        saveSleepSettings();
+    } else if (_picker == PICK_SLEEP_SCREEN) {
+        _sleepScreen = SLEEP_SCREEN_CHOICES[index];
+        saveSleepSettings();
+    } else if (_picker == PICK_READING_SIZE) {
+        _fontSizePt = READING_SIZE_CHOICES[index];
+        saveReaderSettings();
+    }
+#if BOOK32_PARALLEL_EPD && !defined(BOARD_METALIO_EINK4_PLUS)
+    else {
+        auto& controls = LilygoControls::instance();
+        int brightness = controls.brightness(), front = controls.frontAction(), side = controls.sideAction();
+        if (_picker == PICK_BRIGHTNESS) brightness = BRIGHTNESS_CHOICES[index];
+        else if (_picker == PICK_FRONT_BUTTON) front = index;
+        else side = index;
+        _status = controls.save(brightness, front, side) ? "Saved" : "Could not save settings";
+        controls.apply();
+    }
+#endif
+}
+
+void AppWifi::pickerTouch(uint16_t x, uint16_t y) {
+    Book32Display& display = DisplayMgr::getInstance().getDisplay();
+    const int count = _pickerOptions.size();
+    const PickerLayout layout(display.width(), display.height(), count);
+    for (int i = 0; i < count; ++i) {
+        if (!layout.option(i).contains(x, y)) continue;
+        SoundMgr::getInstance().beep();
+        applyPick(i);
+        closePicker();
+        return;
+    }
+    // Cancel, or a tap beside the list, closes it; the list's own margins do nothing.
+    if (!layout.cancel().contains(x, y) && layout.box.contains(x, y)) return;
+    SoundMgr::getInstance().beep();
+    closePicker();
+}
+
+void AppWifi::drawPicker() {
+    if (_picker == PICK_NONE) return;
+    Book32Display& display = DisplayMgr::getInstance().getDisplay();
+    FontMgr& fontMgr = FontMgr::getInstance();
+    const int count = _pickerOptions.size();
+    const PickerLayout layout(display.width(), display.height(), count);
+    const PickerRect& box = layout.box;
+    // Only the list can be tapped while it is up: the page's buttons are under it.
+    TouchFeedback::clear();
+    const int halo = US(8), shadow = US(6), radius = US(10);
+    display.fillRect(box.x - halo, box.y - halo, box.w + 2 * halo + shadow, box.h + 2 * halo + shadow, GxEPD_WHITE);
+    display.fillRoundRect(box.x + shadow, box.y + shadow, box.w, box.h, radius, GxEPD_BLACK);
+    display.fillRoundRect(box.x, box.y, box.w, box.h, radius, GxEPD_WHITE);
+    for (int i = 0; i < 3; ++i)
+        display.drawRoundRect(box.x + i, box.y + i, box.w - 2 * i, box.h - 2 * i, radius, GxEPD_BLACK);
+    fontMgr.drawText(display, _pickerTitle.c_str(), box.x + layout.pad, box.y + UY(42), F_BODY, GxEPD_BLACK);
+    for (int i = 0; i < count; ++i) {
+        const PickerRect o = layout.option(i);
+        // The value set now is the black one.
+        drawCenteredButton(display, fontMgr, o.x, o.y, o.w, o.h, _pickerOptions[i].c_str(), i == _pickerCurrent, F_BODY);
+    }
+    const PickerRect c = layout.cancel();
+    drawCenteredButton(display, fontMgr, c.x, c.y, c.w, c.h, "Cancel", false, F_BODY);
+}
+
 void AppWifi::handleTouch(uint16_t x, uint16_t y) {
+    if (_picker != PICK_NONE) {
+        pickerTouch(x, y);
+        return;
+    }
 #if defined(BOARD_METALIO_EINK4_PLUS)
-    if (_view == LIGHT_BUTTONS || _view == METALIO_KEYS || _view == METALIO_KEY_PICK || _view == METALIO_AUDIO) {
+    if (_view == LIGHT_BUTTONS || _view == METALIO_KEYS || _view == METALIO_KEY_PICK || _view == METALIO_AUDIO ||
+        _view == BLUETOOTH) {
         metalioTouch(x, y);
         return;
     }
@@ -498,18 +697,13 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
         if (AppHeader::hit(x, y)) { showSettingsHome(); return; }
         const int row = settingsRowAt(y);
         if (row < 0 || row > 3) return;
-        auto& controls = LilygoControls::instance();
-        int brightness = controls.brightness(), front = controls.frontAction(), side = controls.sideAction();
-        if (row == 0) {
-            brightness = brightness < 25 ? 25 : brightness < 50 ? 50 : brightness < 75 ? 75 : brightness < 100 ? 100 : 10;
-        } else if (row == 1) front = (front + 1) % LilygoControls::ACTION_COUNT;
-        else if (row == 2) side = (side + 1) % LilygoControls::ACTION_COUNT;
-        else {
-            auto& display = DisplayMgr::getInstance().getDisplay();
-            display.setFrontlight(!display.frontlightOn());
+        if (row < 3) {
+            openPicker(row == 0 ? PICK_BRIGHTNESS : row == 1 ? PICK_FRONT_BUTTON : PICK_SIDE_BUTTON);
+            return;
         }
-        _status = controls.save(brightness, front, side) ? "Saved" : "Could not save settings";
-        controls.apply();
+        auto& display = DisplayMgr::getInstance().getDisplay();
+        display.setFrontlight(!display.frontlightOn());
+        _status = display.frontlightOn() ? "Light on" : "Light off";
         _fullRefresh = false; _needsRedraw = true;
         return;
     }
@@ -520,8 +714,15 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
             returnToMenu();
             return;
         }
-        const int row = settingsRowAt(y);
+        const int row = homeRowAt(y);
         if (row < 0 || row >= SETTINGS_HOME_ROWS) return;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        if (row == 7) {
+            SoundMgr::getInstance().beep();
+            openBluetooth();
+            return;
+        }
+#endif
         if (row == 6) {
             SoundMgr::getInstance().beep();
 #if defined(BOARD_METALIO_EINK4_PLUS)
@@ -540,18 +741,7 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
             startScan();
         } else if (row == 1) {
             SoundMgr::getInstance().beep();
-            const int choices[] = {0, 1, 5, 10, 15, 30, 60};
-            int next = choices[0];
-            for (size_t i = 0; i < sizeof(choices) / sizeof(choices[0]); ++i) {
-                if (_sleepTimeoutMinutes == choices[i]) {
-                    next = choices[(i + 1) % (sizeof(choices) / sizeof(choices[0]))];
-                    break;
-                }
-            }
-            _sleepTimeoutMinutes = next;
-            saveSleepSettings();
-            _fullRefresh = true;
-            _needsRedraw = true;
+            openPicker(PICK_SLEEP_TIMEOUT);
         } else if (row == 2) {
             SoundMgr::getInstance().beep();
             showSleepScreen();
@@ -565,7 +755,7 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
 #if defined(BOARD_METALIO_EINK4_PLUS)
             _status = "Use - and + to adjust; tap others to change";
 #else
-            _status = "Tap to cycle each setting";
+            _status = "";
 #endif
 #else
             if (_soundEnabled) {
@@ -612,10 +802,7 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
         if (row < 0 || row > 1) return;
         SoundMgr::getInstance().beep();
         if (row == 0) {
-            _sleepScreen = nextSleepScreen(_sleepScreen);
-            saveSleepSettings();
-            _fullRefresh = true;
-            _needsRedraw = true;
+            openPicker(PICK_SLEEP_SCREEN);
         } else {
             _messageDraft = _sleepMessage;
             _uppercase = false;
@@ -640,13 +827,8 @@ void AppWifi::handleTouch(uint16_t x, uint16_t y) {
         SoundMgr::getInstance().beep();
 
         if (row == 0) {
-            // Steps through a few sizes; the menu inside a book sets any size.
-            static const int presets[] = {18, 24, 28, 32, 35, 40, 48, 56, 64, 72, 80};
-            int next = presets[0];
-            for (int preset : presets) {
-                if (preset > _fontSizePt) { next = preset; break; }
-            }
-            _fontSizePt = next;
+            openPicker(PICK_READING_SIZE);
+            return;
         } else if (row == 1) {
             _showChapter = !_showChapter;
         } else if (row == 2) {
@@ -787,20 +969,15 @@ constexpr KeySpot KEY_SPOTS[] = {
     {MetalioControls::KEY_RIGHT_BAR, 526, 1097, 142, 103, true},
 };
 constexpr int PICK_TOP = 225, PICK_PITCH = 134, PICK_H = 118;  // 7 rows of 2 actions
-// "Bluetooth gamepad" button in the free left column of the layout: the right
-// tabs' action and key names reach left to about x 240, and keySpotAt()
-// ignores taps left of x 230, so it sits left of that, between the volume-down
-// and power tabs' height and the hint text (y 985).
-constexpr int PAD_BTN_X = 20, PAD_BTN_Y = 610, PAD_BTN_W = 200, PAD_BTN_H = 290;
-bool padButtonAt(uint16_t x, uint16_t y) {
-    return x < PAD_BTN_X + PAD_BTN_W + 8 && y + 15 >= PAD_BTN_Y && y < PAD_BTN_Y + PAD_BTN_H + 15;
-}
-
-// What the Buttons layout shows of the gamepad: redrawn only when this changes
-// (not on every reconnect attempt).
-String keysPadSignature() {
+// What the Bluetooth page shows: redrawn only when this changes (not on every
+// gamepad reconnect attempt).
+String bluetoothSignature() {
+    String sig;
+#if BOOK32_HAS_GAMEPAD
     GamepadMgr& pad = GamepadMgr::getInstance();
-    return pad.savedAddress() + (pad.state() == GamepadMgr::CONNECTED ? "+" : "-");
+    sig = pad.savedAddress() + (pad.state() == GamepadMgr::CONNECTED ? "+" : "-");
+#endif
+    return sig + MetalioAudio::earbudsName() + MetalioAudio::earbudsConnected() + MetalioAudio::hasEarbuds();
 }
 
 // Text in a given GFX font, aligned on x: -1 left, 0 centered, 1 right.
@@ -840,10 +1017,7 @@ void AppWifi::metalioTouch(uint16_t x, uint16_t y) {
     if (AppHeader::hit(x, y)) {
         SoundMgr::getInstance().beep();
         if (_view == METALIO_AUDIO) {
-            _view = LIGHT_BUTTONS;
-            _status = "";
-            _fullRefresh = false;
-            _needsRedraw = true;
+            openBluetooth();
         } else if (_view == METALIO_KEY_PICK) {
             _view = METALIO_KEYS;
             _status = "";
@@ -859,16 +1033,26 @@ void AppWifi::metalioTouch(uint16_t x, uint16_t y) {
         if (row >= 0) metalioAudioTouch(row);
         return;
     }
+    if (_view == BLUETOOTH) {
+        const int row = settingsRowAt(y);
+        if (row < 0 || row >= BLUETOOTH_ROWS) return;
+        SoundMgr::getInstance().beep();
+#if BOOK32_HAS_GAMEPAD
+        if (row == 0) { openGamepad(); return; }
+#endif
+        if (row == 1) {
+            _view = METALIO_AUDIO;
+            _status = "";
+            _fullRefresh = false;
+            _needsRedraw = true;
+        }
+        return;
+    }
     MetalioControls::Settings s = controls.settings();
     auto& display = DisplayMgr::getInstance().getDisplay();
+    int heard = -1;      // a volume just set, to play a click at
+    bool felt = false;   // the vibration was changed
     if (_view == METALIO_KEYS) {
-#if BOOK32_HAS_GAMEPAD
-        if (padButtonAt(x, y)) {
-            SoundMgr::getInstance().beep();
-            openGamepad();
-            return;
-        }
-#endif
         // The layout: a tap beside a key opens its choices.
         const int key = keySpotAt(x, y);
         if (key < 0) return;
@@ -890,14 +1074,6 @@ void AppWifi::metalioTouch(uint16_t x, uint16_t y) {
         const int row = settingsRowAt(y);
         if (row < 0) return;
         if (row >= LIGHT_ROWS) return;
-        if (row == 5) {  // Bluetooth audio: its own page
-            SoundMgr::getInstance().beep();
-            _view = METALIO_AUDIO;
-            _status = "";
-            _fullRefresh = false;
-            _needsRedraw = true;
-            return;
-        }
         const int step = stepperAt(x);
         if (row == 0) {
             display.setFrontlight(!display.frontlightOn());
@@ -914,18 +1090,27 @@ void AppWifi::metalioTouch(uint16_t x, uint16_t y) {
             _status = "Warmth " + String(s.warmth) + "%";
         } else if (row == 3) {
             if (!step) return;
-            s.volume = constrain(int(s.volume) + step * 20, 0, 100);
-            _status = s.volume ? "Volume " + String(s.volume) + "%" : String("Sound off");
+            s.touchVolume = constrain(int(s.touchVolume) + step * 20, 0, 100);
+            _status = s.touchVolume ? "Touch sound " + String(s.touchVolume) + "%" : String("Touch sound off");
+            heard = s.touchVolume;
+        } else if (row == 4) {
+            if (!step) return;
+            s.volume = constrain(int(s.volume) + step * 10, 0, 100);
+            _status = s.volume ? "Games and music " + String(s.volume) + "%" : String("Games and music off");
+            heard = s.volume;
         } else {
             if (!step) return;
             s.vibrate = constrain(int(s.vibrate) + step, 0, MetalioControls::VIBRATE_COUNT - 1);
             _status = s.vibrate ? "Vibration: " + String(MetalioControls::vibrationName(s.vibrate))
                                 : String("No vibration");
+            felt = true;
         }
     }
     if (!controls.save(s)) _status = "Could not save settings";
     controls.apply();
-    SoundMgr::getInstance().beep();  // after saving: plays at the new volume
+    // The tap made its sound already, as the setting was: now as it is set.
+    if (heard >= 0) controls.click(heard);
+    else if (felt) controls.feedback();
     _fullRefresh = false;
     _needsRedraw = true;
 }
@@ -954,7 +1139,7 @@ void AppWifi::drawMetalioAudio() {
     d.firstPage();
     do {
         d.fillScreen(GxEPD_WHITE);
-        drawPageHeader(d, font, "Bluetooth audio", AppHeader::BACK);
+        drawPageHeader(d, font, "Earbuds or Speaker", AppHeader::BACK);
         drawPageStatus(d, font, _status.length() ? _status : MetalioAudio::bluetoothStatus());
         int row = 0;
         drawSettingCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Find earbuds or speaker",
@@ -972,6 +1157,46 @@ void AppWifi::drawMetalioAudio() {
             drawSettingCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++,
                             (_audioNames[i].length() ? _audioNames[i] : _audioAddresses[i]).c_str(),
                             "Tap to connect", true);
+    } while (d.nextPage());
+}
+
+void AppWifi::openBluetooth() {
+    _view = BLUETOOTH;
+    _status = "";
+    _fullRefresh = true;
+    _needsRedraw = true;
+}
+
+// One place for both kinds of Bluetooth device: the gamepad (the ESP32's own
+// Bluetooth LE) and earbuds or a speaker (the audio chip's Bluetooth).
+void AppWifi::drawBluetooth() {
+    auto& d = DisplayMgr::getInstance().getDisplay();
+    auto& font = FontMgr::getInstance();
+    _bluetoothSignature = bluetoothSignature();
+    if (_fullRefresh) d.setFullWindow(); else d.setPartialWindow(0, 0, d.width(), d.height());
+    _fullRefresh = false;
+#if BOOK32_HAS_GAMEPAD
+    GamepadMgr& pad = GamepadMgr::getInstance();
+    const String padValue = !pad.hasSaved() ? String("None paired - tap to pair")
+                            : (pad.savedName().length() ? pad.savedName() : pad.savedAddress()) + " - " +
+                                  (pad.state() == GamepadMgr::CONNECTED ? "connected" : "not connected");
+#else
+    const String padValue = "Not available";
+#endif
+    const String audioValue = !MetalioAudio::hasEarbuds() ? String("None paired - tap to pair")
+                              : MetalioAudio::earbudsName() + " - " +
+                                    (MetalioAudio::earbudsConnected() ? "connected" : "not connected");
+    d.firstPage();
+    do {
+        d.fillScreen(GxEPD_WHITE);
+        drawPageHeader(d, font, "Bluetooth", AppHeader::BACK);
+        drawPageStatus(d, font, _status.length() ? _status : String("Tap a device type to pair or manage it"));
+        drawSettingCard(d, font, SETTINGS_TOP, "Gamepad", padValue);
+        drawSettingCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT, "Earbuds or speaker", audioValue);
+        font.drawTextCentered(d, "Sound goes to the earbuds while they're connected,",
+                              SETTINGS_TOP + SETTINGS_ROW_HEIGHT * BLUETOOTH_ROWS + UY(30), F_SMALL, GxEPD_BLACK);
+        font.drawTextCentered(d, "otherwise to the speaker",
+                              SETTINGS_TOP + SETTINGS_ROW_HEIGHT * BLUETOOTH_ROWS + UY(56), F_SMALL, GxEPD_BLACK);
     } while (d.nextPage());
 }
 
@@ -1018,8 +1243,8 @@ void AppWifi::update() {
         _needsRedraw = true;
     }
 #endif
-#if defined(BOARD_METALIO_EINK4_PLUS) && BOOK32_HAS_GAMEPAD
-    if (_view == METALIO_KEYS && !_needsRedraw && keysPadSignature() != _keysPadSignature) {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    if (_view == BLUETOOTH && !_needsRedraw && bluetoothSignature() != _bluetoothSignature) {
         _fullRefresh = false;
         _needsRedraw = true;
     }
@@ -1068,6 +1293,7 @@ void AppWifi::draw() {
 #if defined(BOARD_METALIO_EINK4_PLUS)
     else if (_view == METALIO_KEYS) drawMetalioKeys();
     else if (_view == METALIO_KEY_PICK) drawMetalioKeyPick();
+    else if (_view == BLUETOOTH) drawBluetooth();
     else if (_view == METALIO_AUDIO) drawMetalioAudio();
 #endif
     else if (_view == GAMEPAD) drawGamepad();
@@ -1086,9 +1312,7 @@ void AppWifi::drawSettingsHome() {
     String wifiValue = WiFi.status() == WL_CONNECTED
                            ? String("Connected: ") + WiFi.SSID()
                            : "Choose a wireless network";
-    String timeoutValue = _sleepTimeoutMinutes == 0
-                              ? "Off"
-                              : String(_sleepTimeoutMinutes) + (_sleepTimeoutMinutes == 1 ? " minute" : " minutes");
+    String timeoutValue = sleepTimeoutLabel(_sleepTimeoutMinutes);
     String fontValue = String(_fontSizePt) + " px";
     int footerItems = (_showChapter ? 1 : 0) + (_showPageNumber ? 1 : 0) +
                       (_showReadingPercentage ? 1 : 0);
@@ -1101,41 +1325,56 @@ void AppWifi::drawSettingsHome() {
         // Home is the app menu, or the bookshelf when no app is installed.
         // Home: the app menu, or the bookshelf when no app is installed.
         drawPageHeader(display, fontMgr, "Settings", AppHeader::HOME);
-        drawPageStatus(display, fontMgr, _status);
+        drawPageStatus(display, fontMgr, _status, HOME_STATUS_Y);
 
-        drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 0,
+        drawSettingCard(display, fontMgr, homeRowY(0),
                         "Wi-Fi", wifiValue);
-        drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 1,
+        drawSettingCard(display, fontMgr, homeRowY(1),
                         "Sleep timeout", timeoutValue);
-        drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 2,
+        drawSettingCard(display, fontMgr, homeRowY(2),
                         "Sleep screen", _sleepScreen == SleepScreen::COVER_ONLY ? String("Book cover only") :
                                         _sleepScreen == SleepScreen::COVER_AND_MESSAGE ? String("Book cover and message") :
                                         _sleepMessage.length() ? String("Message: " + _sleepMessage) : String("Blank screen"));
-        drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 3,
+        drawSettingCard(display, fontMgr, homeRowY(3),
                         "Reading display", readerDisplayValue);
-        drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 4,
+        drawSettingCard(display, fontMgr, homeRowY(4),
 #if defined(BOARD_METALIO_EINK4_PLUS)
-                        "Light & sound", "Brightness, warmth, touch sound, vibration");
+                        "Light & sound", "Brightness, warmth, volumes, vibration");
 #elif BOOK32_PARALLEL_EPD
                         "Light & buttons", "Brightness and button actions");
 #else
                         "Touch sounds", _soundEnabled ? "On" : "Off");
 #endif
-        drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 5,
+        drawSettingCard(display, fontMgr, homeRowY(5),
                         "Orientation", rotationValue);
 #if defined(BOARD_METALIO_EINK4_PLUS)
-        drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 6, "Buttons",
+        drawSettingCard(display, fontMgr, homeRowY(6), "Buttons",
                         "Choose what each of the 7 keys does");
+        {
+#if BOOK32_HAS_GAMEPAD
+            GamepadMgr& pad = GamepadMgr::getInstance();
+            String value = pad.hasSaved() ? String("Gamepad ") + (pad.state() == GamepadMgr::CONNECTED ? "on" : "off")
+                                          : String("No gamepad");
+#else
+            String value;
+#endif
+            value += String(value.length() ? ", " : "") +
+                     (MetalioAudio::earbudsConnected() ? "earbuds on" : MetalioAudio::hasEarbuds() ? "earbuds off" : "no earbuds");
+            drawSettingCard(display, fontMgr, homeRowY(7), "Bluetooth", value);
+        }
 #elif BOOK32_HAS_GAMEPAD
         {
             GamepadMgr& pad = GamepadMgr::getInstance();
             String padValue = !pad.hasSaved() ? String("None paired - tap to pair")
                               : (pad.savedName().length() ? pad.savedName() : pad.savedAddress()) + " - " +
                                     pad.stateName();
-            drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 6, "Bluetooth gamepad", padValue);
+            drawSettingCard(display, fontMgr, homeRowY(6), "Bluetooth gamepad", padValue);
         }
 #endif
+#if !defined(BOARD_METALIO_EINK4_PLUS)  // no room under eight rows
         fontMgr.drawTextCentered(display, "Tap a setting to change it", UY(760), F_SMALL, GxEPD_BLACK);
+#endif
+        drawPicker();
     } while (display.nextPage());
 }
 
@@ -1159,14 +1398,12 @@ void AppWifi::drawLightButtons() {
         drawStepperCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Brightness", String(s.brightness) + "%");
         drawStepperCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Warmth",
                         warmth + " (" + String(s.warmth) + "%)");
-        drawStepperCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Volume",
-                        s.volume ? String(s.volume) + "% - touch and games" : String("Off"));
+        drawStepperCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Touch sound",
+                        s.touchVolume ? String(s.touchVolume) + "%" : String("Off"));
+        drawStepperCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Game & music volume",
+                        s.volume ? String(s.volume) + "% - also the volume keys" : String("Off"));
         drawStepperCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Vibrate on touch",
                         MetalioControls::vibrationName(s.vibrate));
-        drawSettingCard(d, font, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * row++, "Bluetooth audio",
-                        MetalioAudio::earbudsConnected() ? "Earbuds: " + MetalioAudio::earbudsName()
-                        : MetalioAudio::hasEarbuds() ? "Speaker - earbuds not connected"
-                                                     : String("Speaker - tap to pair earbuds"));
         font.drawTextCentered(d, "Page turns stay silent", SETTINGS_TOP + SETTINGS_ROW_HEIGHT * LIGHT_ROWS + UY(30), F_SMALL, GxEPD_BLACK);
     } while (d.nextPage());
 #elif BOOK32_PARALLEL_EPD
@@ -1185,7 +1422,8 @@ void AppWifi::drawLightButtons() {
         drawSettingCard(d, font, SETTINGS_TOP + 2 * SETTINGS_ROW_HEIGHT, "Side function button", controls.actionName(controls.sideAction()));
         drawSettingCard(d, font, SETTINGS_TOP + 3 * SETTINGS_ROW_HEIGHT, "Light", d.frontlightOn() ? "On - tap to turn off" : "Off - tap to turn on");
         font.drawTextCentered(d, "BOOT / reset keep their original functions", UY(650), F_SMALL, GxEPD_BLACK);
-        font.drawTextCentered(d, "Tap a setting to cycle its options", UY(705), F_SMALL, GxEPD_BLACK);
+        font.drawTextCentered(d, "Tap a setting to change it", UY(705), F_SMALL, GxEPD_BLACK);
+        drawPicker();
     } while (d.nextPage());
 #endif
 }
@@ -1206,6 +1444,9 @@ void AppWifi::drawMetalioKeys() {
         drawPageStatus(d, font, _status.length() ? _status : String("Tap beside a key to choose what it does"));
         for (const KeySpot& k : KEY_SPOTS) {
             const char* action = MetalioControls::actionName(s.keys[k.key]);
+            // What a tap "beside the key" covers (keySpotAt): the tab and its labels.
+            if (k.bottom) TouchFeedback::add(k.x, 1030, k.w, d.height() - 1030, 22);
+            else TouchFeedback::add(240, k.y, d.width() - 240, k.h, 22);
             if (!k.bottom) {
                 // A tab on the right edge, its action and key name beside it.
                 d.fillRoundRect(k.x, k.y, k.w + 24, k.h, 22, GxEPD_BLACK);
@@ -1243,32 +1484,6 @@ void AppWifi::drawMetalioKeys() {
                 drawFontText(d, first.c_str(), center, lastLine, &FreeSansBold12pt7b, GxEPD_BLACK, 0);
             }
         }
-#if BOOK32_HAS_GAMEPAD
-        {
-            // The Bluetooth gamepad page's entry (Settings row 6 is Buttons here).
-            const int x = PAD_BTN_X, y = PAD_BTN_Y, w = PAD_BTN_W, h = PAD_BTN_H, cx = x + w / 2;
-            d.drawRoundRect(x, y, w, h, 14, GxEPD_BLACK);
-            d.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 13, GxEPD_BLACK);
-            drawFontText(d, "Bluetooth", cx, y + 62, &FreeSansBold18pt7b, GxEPD_BLACK, 0);
-            drawFontText(d, "gamepad", cx, y + 106, &FreeSansBold18pt7b, GxEPD_BLACK, 0);
-            d.drawLine(x + 20, y + 132, x + w - 20, y + 132, GxEPD_BLACK);
-            GamepadMgr& pad = GamepadMgr::getInstance();
-            String name = pad.hasSaved() ? (pad.savedName().length() ? pad.savedName() : pad.savedAddress())
-                                         : String("None paired");
-            const int maxW = w - 24;
-            if (fontTextWidth(d, name.c_str(), &FreeSans12pt7b) > maxW) {
-                while (name.length() > 1 && fontTextWidth(d, (name + "...").c_str(), &FreeSans12pt7b) > maxW)
-                    name.remove(name.length() - 1);
-                name += "...";
-            }
-            drawFontText(d, name.c_str(), cx, y + 176, &FreeSans12pt7b, GxEPD_BLACK, 0);
-            const char* state = !pad.hasSaved() ? "" : pad.state() == GamepadMgr::CONNECTED ? "Connected" : "Not connected";
-            drawFontText(d, state, cx, y + 210, &FreeSans12pt7b, GxEPD_BLACK, 0);
-            drawFontText(d, pad.hasSaved() ? "Tap to manage" : "Tap to pair", cx, y + h - 30, &FreeSansBold12pt7b,
-                         GxEPD_BLACK, 0);
-            _keysPadSignature = keysPadSignature();
-        }
-#endif
         font.drawText(d, "Holding BOOT for 2 seconds", 20, 985, F_SMALL, GxEPD_BLACK);
         font.drawText(d, "always sleeps.", 20, 1015, F_SMALL, GxEPD_BLACK);
     } while (d.nextPage());
@@ -1289,6 +1504,7 @@ void AppWifi::drawMetalioKeyPick() {
         for (int a = 0; a < MetalioControls::ACTION_COUNT; ++a) {
             const int x = UX(10) + (a % 2) * (colW + UX(10)), y = PICK_TOP + (a / 2) * PICK_PITCH;
             const bool chosen = a == current;
+            TouchFeedback::add(x, y, colW, PICK_H, 14);
             if (chosen) d.fillRoundRect(x, y, colW, PICK_H, 14, GxEPD_BLACK);
             else {
                 d.drawRoundRect(x, y, colW, PICK_H, 14, GxEPD_BLACK);
@@ -1335,6 +1551,7 @@ void AppWifi::drawReaderDisplay() {
                         "Zoomed view", _grayZoom ? "Grayscale - 16 grays, full refresh" : "Fast - black and white, no flash");
 #endif
         fontMgr.drawTextCentered(display, "Tap an option to change it", UY(760), F_SMALL, GxEPD_BLACK);
+        drawPicker();
     } while (display.nextPage());
 }
 
@@ -1348,10 +1565,7 @@ void AppWifi::openGamepad() {
 
 void AppWifi::closeGamepad() {
 #if defined(BOARD_METALIO_EINK4_PLUS)
-    _view = METALIO_KEYS;
-    _status = "";
-    _fullRefresh = true;
-    _needsRedraw = true;
+    openBluetooth();
 #else
     showSettingsHome();
 #endif
@@ -1452,8 +1666,8 @@ void AppWifi::drawSleepScreen() {
                         "While asleep, show", sleepScreenLabel(_sleepScreen));
         drawSettingCard(display, fontMgr, SETTINGS_TOP + SETTINGS_ROW_HEIGHT * 1,
                         "Sleep message", _sleepMessage.length() ? _sleepMessage : String("None (blank)"));
-        fontMgr.drawTextCentered(display, "Tap to switch: cover and message, cover, message", UY(760),
-                                 F_SMALL, GxEPD_BLACK);
+        fontMgr.drawTextCentered(display, "Tap a setting to change it", UY(760), F_SMALL, GxEPD_BLACK);
+        drawPicker();
     } while (display.nextPage());
 }
 
@@ -1478,6 +1692,7 @@ void AppWifi::drawNetworkList() {
             int row = i - start;
             int y = LIST_TOP + row * LIST_ROW_HEIGHT;
             display.drawRect(UX(10), y + UY(3), display.width() - UX(20), LIST_ROW_HEIGHT - UY(7), GxEPD_BLACK);
+            TouchFeedback::add(UX(10), y + UY(3), display.width() - UX(20), LIST_ROW_HEIGHT - UY(7));
             String ssid = fittedText(fontMgr, _networks[i].ssid, display.width() - UX(125), F_BODY);
             fontMgr.drawText(display, ssid.c_str(), UX(24), y + UY(34), F_BODY, GxEPD_BLACK);
             const int iconY = y + UY(20);

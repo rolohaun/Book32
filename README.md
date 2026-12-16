@@ -37,6 +37,9 @@ not updated with the ESP32 releases.
   Color and Arduboy on all three, plus NES on the LILYGO and Metalio. On the
   Metalio, games play with a Bluetooth gamepad and have sound, through the
   speaker or Bluetooth earbuds. No games are included.
+- **Music player** (Metalio): MP3 files from the MicroSD card, played through
+  the speaker or Bluetooth earbuds or a Bluetooth speaker. Upload songs on the
+  web interface's Music tab.
 - **Klipper monitor** for 3D printers on your network.
 - **Todo list.**
 - **Web interface** for uploading books and games, changing settings and
@@ -105,8 +108,14 @@ settings.
   turns, front light, volume and more). By default the volume buttons change
   the volume.
 - In Inkade, play with a Bluetooth gamepad; tap outside the game to pause.
-- **Settings > Light & Sound > Bluetooth audio** pairs Bluetooth earbuds. With
-  earbuds connected, game sound goes to them; otherwise to the speaker.
+- **Settings > Bluetooth** pairs a gamepad and Bluetooth earbuds or a
+  Bluetooth speaker. With earbuds connected, music and game sound go to them;
+  otherwise to the speaker.
+- **Music** plays the MP3 files in the MicroSD card's `/music` folder (upload
+  them on the web interface's Music tab, or copy them to the card). The volume
+  buttons change the volume; taking the earbuds out pauses the song.
+- **Settings > Light & Sound** has the front light, the touch sound's volume,
+  the game and music volume, and the vibration strength.
 
 **Bluetooth gamepad (all devices)**
 

@@ -9,7 +9,12 @@
 
 namespace {
 constexpr const char* NVS_NAMESPACE = "metalio-ctl";
-constexpr uint32_t AMP_HOLD_MS = 3000;   // keeps the amplifier on between taps (no pop per tap)
+constexpr uint32_t AMP_HOLD_MS = 15000;  // keeps the amplifier on between taps
+// An amplifier that was off makes no sound at first (the NS4150's start-up
+// time: 160 ms in its datasheet). A click sent as it was switched on was lost
+// whole: the first tap after a pause was silent, the next ones were not. The
+// click waits for the rest of this time since the amplifier came on.
+constexpr uint32_t AMP_WAKE_MS = 180;
 // Pulse per vibration level (off, light, medium, strong). Medium is the old fixed pulse.
 constexpr uint32_t MOTOR_PULSE_MS[MetalioControls::VIBRATE_COUNT] = {0, 18, 35, 70};
 constexpr int LIGHT_STEP = 10;
@@ -36,7 +41,8 @@ const char* MetalioControls::actionName(int action) {
 }
 
 bool MetalioControls::valid(const Settings& s) const {
-    if (s.brightness < 10 || s.brightness > 100 || s.warmth > 100 || s.volume > 100 || s.vibrate >= VIBRATE_COUNT)
+    if (s.brightness < 10 || s.brightness > 100 || s.warmth > 100 || s.volume > 100 || s.touchVolume > 100 ||
+        s.vibrate >= VIBRATE_COUNT)
         return false;
     for (uint8_t a : s.keys) if (a >= ACTION_COUNT) return false;
     return true;
@@ -47,17 +53,24 @@ void MetalioControls::init() {
     _mutex = xSemaphoreCreateMutex();
     Settings loaded;
     Preferences prefs;
+    bool older = false;
     if (prefs.begin(NVS_NAMESPACE, true)) {
         Settings stored;
-        if (prefs.getBytesLength("settings") == sizeof(Settings) &&
-            prefs.getBytes("settings", &stored, sizeof(Settings)) == sizeof(Settings) && valid(stored)) {
+        const size_t size = prefs.getBytesLength("settings");
+        // Before the touch sound had its own volume: the same without the last byte.
+        constexpr size_t OLDER_SIZE = offsetof(Settings, touchVolume);
+        if (size == sizeof(Settings) && prefs.getBytes("settings", &stored, size) == size && valid(stored)) {
             loaded = stored;
+        } else if (size == OLDER_SIZE && prefs.getBytes("settings", &stored, size) == size) {
+            stored.touchVolume = stored.volume;
+            if (valid(stored)) { loaded = stored; older = true; }
         }
         prefs.end();
     }
     // Once: the volume keys used to turn pages by default; they are volume
     // keys now (unless they were set to something else by hand).
     if (prefs.begin(NVS_NAMESPACE, false)) {
+        if (older) prefs.putBytes("settings", &loaded, sizeof(Settings));
         if (!prefs.getBool("volkeys", false)) {
             if (loaded.keys[KEY_VOLUME_UP] == PREV_PAGE && loaded.keys[KEY_VOLUME_DOWN] == NEXT_PAGE) {
                 loaded.keys[KEY_VOLUME_UP] = LOUDER;
@@ -100,7 +113,7 @@ bool MetalioControls::save(const Settings& s) {
         if (ok) { _settings = s; ++_version; }
     }
     xSemaphoreGive(_mutex);
-    if (ok) SoundMgr::getInstance().setEnabled(s.volume > 0, false);
+    if (ok) SoundMgr::getInstance().setEnabled(s.touchVolume > 0, false);
     return ok;
 }
 
@@ -128,25 +141,41 @@ void MetalioControls::apply() {
 
 void MetalioControls::holdAmplifier() {
     if (MetalioAudio::earbudsConnected()) return;  // sound goes to the earbuds
-    _ampUntil = millis() + AMP_HOLD_MS;
-    if (!_ampOn) _ampOn = MetalioBoard::setOutput(MetalioBoard::PIN_AMP, true);
+    const uint32_t now = millis();
+    _ampUntil = now + AMP_HOLD_MS;
+    if (!_ampOn) {
+        _ampOn = MetalioBoard::setOutput(MetalioBoard::PIN_AMP, true);
+        _ampOnAt = now;
+    }
+}
+
+void MetalioControls::fingerDown() {
+    if (!_ampOn && settings().touchVolume && MetalioAudio::ready()) holdAmplifier();
+}
+
+void MetalioControls::click(uint8_t volume) {
+    if (!volume || !MetalioAudio::ready()) return;
+    uint32_t wait = 0;
+    if (!MetalioAudio::earbudsConnected()) {  // else the earbuds play it
+        holdAmplifier();
+        const uint32_t awake = millis() - _ampOnAt;
+        if (awake < AMP_WAKE_MS) wait = AMP_WAKE_MS - awake;
+    }
+    MetalioAudio::click(volume, uint16_t(wait));
+}
+
+void MetalioControls::buzz(const Settings& s) {
+    if (s.vibrate > VIBRATE_OFF && s.vibrate < VIBRATE_COUNT) {
+        // The deadline first: the touch task ends the pulse by it.
+        _motorUntil = millis() + MOTOR_PULSE_MS[s.vibrate];
+        if (!_motorOn) _motorOn = MetalioBoard::setOutput(MetalioBoard::PIN_MOTOR, true);
+    }
 }
 
 void MetalioControls::feedback() {
     const Settings s = settings();
-    const uint32_t now = millis();
-    if (s.volume && MetalioAudio::ready()) {
-        if (!MetalioAudio::earbudsConnected()) {  // else the earbuds play it
-            if (!_ampOn) _ampOn = MetalioBoard::setOutput(MetalioBoard::PIN_AMP, true);
-            _ampUntil = now + AMP_HOLD_MS;
-        }
-        MetalioAudio::click(s.volume);
-    }
-    if (s.vibrate > VIBRATE_OFF && s.vibrate < VIBRATE_COUNT) {
-        // The deadline first: the touch task ends the pulse by it.
-        _motorUntil = now + MOTOR_PULSE_MS[s.vibrate];
-        if (!_motorOn) _motorOn = MetalioBoard::setOutput(MetalioBoard::PIN_MOTOR, true);
-    }
+    click(s.touchVolume);
+    buzz(s);
 }
 
 void MetalioControls::lightStep(int brightnessDelta, int warmthDelta) {
@@ -167,7 +196,8 @@ void MetalioControls::volumeStep(int delta) {
     s.volume = constrain(int(s.volume) + delta, 0, 100);
     save(s);
     Serial.printf("Volume %u%%\n", unsigned(s.volume));
-    SoundMgr::getInstance().beep();  // at the new volume (silent at 0)
+    click(s.volume);  // how loud games and music now are (silent at 0)
+    buzz(s);
 }
 
 MetalioControls::Action MetalioControls::keyPressed(Key key) {

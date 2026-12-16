@@ -1,4 +1,5 @@
 #include "AppHeader.h"
+#include "TouchFeedback.h"
 #include <GxEPD2.h>  // GxEPD_BLACK / GxEPD_WHITE
 #include <Fonts/FreeSans12pt7b.h>
 #include <Fonts/FreeSans18pt7b.h>
@@ -38,6 +39,7 @@ void drawButton(Adafruit_GFX& display, Kind kind, bool selected) {
     // The button: a double rounded outline, filled when selected by keys.
     const Rect b = button();
     const int radius = Ui::s(8);
+    TouchFeedback::add(b.x, b.y, b.w, b.h, radius);
     const uint16_t ink = selected ? GxEPD_WHITE : GxEPD_BLACK;
     if (selected) {
         display.fillRoundRect(b.x, b.y, b.w, b.h, radius, GxEPD_BLACK);

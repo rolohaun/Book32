@@ -1,3 +1,4 @@
+#include "TouchFeedback.h"
 #include "AppReader.h"
 #include "AppHeader.h"
 #include "ReaderChapters.h"
@@ -1622,6 +1623,7 @@ void AppReader::drawLibrary() {
                 const String caption = button == LibraryButton::SETTINGS ? String("Settings") :
                                        "Update " + HomeServices::getInstance().updateVersion();
                 ShelfArt::drawBookBehind(display, box.x, box.y, box.w, box.h, shelf.unit);
+                TouchFeedback::add(box.x, box.y, box.w, box.h);
                 drawActionBook(display, box.x, box.y, box.w, box.h, button);
                 ShelfArt::drawBookFront(display, box.x, box.y, box.w, box.h, shelf.unit);
                 drawTitle(cell, plankY, caption, selected);
@@ -1633,6 +1635,7 @@ void AppReader::drawLibrary() {
             const int bw = picture ? book.cover->width : box.w, bh = picture ? book.cover->height : box.h;
             const int bx = cell.x + (cell.w - bw - ShelfArt::bookExtra(shelf.unit)) / 2, by = standY - bh;
             ShelfArt::drawBookBehind(display, bx, by, bw, bh, shelf.unit);
+            TouchFeedback::add(bx, by, bw, bh);
             if (picture) {
                 display.fillRect(bx, by, bw, bh, GxEPD_WHITE);
                 if (grayShelf && book.cover->gray()) grayCovers.push_back({bx, by, bw, bh, book.cover->gray()});
@@ -1655,6 +1658,7 @@ void AppReader::drawLibrary() {
             const int buttonW = 100, buttonH = 28, buttonY = footerY + 10;
             auto pageButton = [&](int x, const char* label, bool enabled) {
                 if (!enabled) return;
+                TouchFeedback::add(x, buttonY, buttonW, buttonH, 8);
                 display.drawRoundRect(x, buttonY, buttonW, buttonH, 8, GxEPD_BLACK);
                 display.drawRoundRect(x + 1, buttonY + 1, buttonW - 2, buttonH - 2, 7, GxEPD_BLACK);
                 const int labelW = textWidthForFont(display, label, &FreeSans9pt7b);
@@ -2083,6 +2087,7 @@ struct MenuLayout {
 void drawMenuButton(Book32Display& display, const MenuRect& r, const char* label, bool selected,
                     int fontSize = FONT_SIZE_BODY) {
     FontMgr& fonts = FontMgr::getInstance();
+    TouchFeedback::add(r.x, r.y, r.w, r.h);
     if (selected) display.fillRect(r.x, r.y, r.w, r.h, GxEPD_BLACK);
     else {
         display.drawRect(r.x, r.y, r.w, r.h, GxEPD_BLACK);

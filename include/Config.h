@@ -1,19 +1,19 @@
 #pragma once
 
 #if defined(BOARD_LILYGO_T5S3_PRO)
-#define SYSTEM_VERSION "1.5.1"
+#define SYSTEM_VERSION "1.5.2"
 #define DEVICE_NAME "LILYGO T5 E-Paper S3 Pro Lite (H752-01)"
 #define SLEEP_TIMEOUT_DEFAULT_MINUTES 10
 #elif defined(BOARD_METALIO_EINK4_PLUS)
-#define SYSTEM_VERSION "1.5.1"
+#define SYSTEM_VERSION "1.5.2"
 #define DEVICE_NAME "Metalio E-INK4 Plus"
 #define SLEEP_TIMEOUT_DEFAULT_MINUTES 10
 #elif defined(BOARD_SEEED_STICKY)
-#define SYSTEM_VERSION "1.5.1"
+#define SYSTEM_VERSION "1.5.2"
 #define DEVICE_NAME "Seeed Studio Sticky"
 #define SLEEP_TIMEOUT_DEFAULT_MINUTES 10
 #else
-#define SYSTEM_VERSION "1.5.1"
+#define SYSTEM_VERSION "1.5.2"
 #define DEVICE_NAME "Book32"
 #define SLEEP_TIMEOUT_DEFAULT_MINUTES 10
 #endif
@@ -209,6 +209,14 @@
 #define BOOK32_HAS_INKBOY 1
 #else
 #define BOOK32_HAS_INKBOY 0
+#endif
+
+// Music (MP3s from the MicroSD card): the Metalio, which has a speaker and
+// plays to Bluetooth earbuds.
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#define BOOK32_HAS_MUSIC 1
+#else
+#define BOOK32_HAS_MUSIC 0
 #endif
 
 // Every finger held (InputMgr::heldTouches): game controls and pinch zoom.

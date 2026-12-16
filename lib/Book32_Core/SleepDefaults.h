@@ -44,8 +44,3 @@ inline const char* sleepScreenLabel(SleepScreen screen) {
            screen == SleepScreen::COVER_ONLY ? "Book cover only" : "Book cover and message";
 }
 
-// Cover and message, then cover only, then message only, then around again.
-inline SleepScreen nextSleepScreen(SleepScreen screen) {
-    return screen == SleepScreen::COVER_AND_MESSAGE ? SleepScreen::COVER_ONLY :
-           screen == SleepScreen::COVER_ONLY ? SleepScreen::MESSAGE_ONLY : SleepScreen::COVER_AND_MESSAGE;
-}

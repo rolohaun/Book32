@@ -12,8 +12,8 @@
 // (updated over the air from older versions) keep every app.
 class AppSelection {
 public:
-    enum App : uint8_t { TODO = 0x01, KLIPPER = 0x02, INKADE = 0x04 };
-    static constexpr uint8_t ALL = TODO | KLIPPER | INKADE;
+    enum App : uint8_t { TODO = 0x01, KLIPPER = 0x02, INKADE = 0x04, MUSIC = 0x08 };
+    static constexpr uint8_t ALL = TODO | KLIPPER | INKADE | MUSIC;
 
     static AppSelection& getInstance();
 

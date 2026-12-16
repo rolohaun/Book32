@@ -1,4 +1,5 @@
 #include "StickyDisplay.h"
+#include "TouchFeedback.h"
 
 #if defined(BOARD_SEEED_STICKY)
 
@@ -113,8 +114,14 @@ bool StickyDisplay::nextPage() {
     return false;
 }
 
+void StickyDisplay::fillScreen(uint16_t color) {
+    TouchFeedback::clear();
+    GFXcanvas1::fillScreen(color);
+}
+
 void StickyDisplay::flush() {
     if (!getBuffer()) return;
+    ++_refreshCount;
     // After game video the panel's game window no longer matches
     // _previousBuffer, so the next update must not be a differential one.
     if (_forceFullRefresh) {
@@ -248,6 +255,7 @@ void StickyDisplay::videoPowerOff() {
 void StickyDisplay::setGameMode(bool active) {
     if (active == _gaming) return;
     if (active) {
+        TouchFeedback::clear();  // a game's picture has none of the page's buttons
         _gameRotation = getRotation() == 1 ? 1 : 3;
         _gaming = _video.start(this);
     } else {
@@ -281,6 +289,7 @@ void StickyDisplay::liveWindow() {
 }
 
 bool StickyDisplay::liveBegin() {
+    TouchFeedback::clear();  // the buttons drawn before are no longer what is shown
     if (_live) return true;
     if (_gaming || !getBuffer() || !_previousBuffer) return false;
     auto psram = [](size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
@@ -385,6 +394,7 @@ bool StickyDisplay::drawGrayCover(uint8_t* gray, int x, int y, int w, int h) {
 }
 
 bool StickyDisplay::drawGrayImage(const uint8_t* pulses, int x, int y, int w, int h) {
+    TouchFeedback::clear();  // the buttons drawn before are no longer what is shown
     if (!getBuffer() || !_previousBuffer || !pulses || _gaming) return false;
     uint8_t maxPulses = 0;
     for (size_t i = 0, n = size_t(w) * h; i < n; ++i) maxPulses = std::max(maxPulses, pulses[i]);
@@ -404,7 +414,7 @@ bool StickyDisplay::drawGrayImage(const uint8_t* pulses, int x, int y, int w, in
     memset(_previousBuffer, 0xFF, FRAME_BYTES);
     bool delivered = true;
     for (uint8_t pass = 1; pass <= maxPulses && delivered; ++pass) {
-        fillScreen(1);
+        GFXcanvas1::fillScreen(1);
         for (int row = 0; row < h; ++row) {
             const uint8_t* line = pulses + size_t(row) * w;
             for (int col = 0; col < w; ++col)

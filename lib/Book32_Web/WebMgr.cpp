@@ -502,6 +502,7 @@ static String bookUploadOriginal;
 static bool bookUploadFailed = false;  // A write failed: answer with an error
 static bool bookUploadDone = false;
 static bool bookUploadLeased = false;
+static bool bookUploadMusic = false;  // ?dir=music: an MP3 for the Music app (Metalio)
 // Network packets are about 1.4 KB; cards write far better in large blocks.
 static constexpr size_t BOOK_UPLOAD_BLOCK = 64 * 1024;
 static uint8_t* bookUploadBlock = nullptr;
@@ -598,6 +599,8 @@ void WebMgr::setupEndpoints() {
 #endif
 #if defined(BOARD_METALIO_EINK4_PLUS)
         doc["metalioControls"] = true;  // light warmth, touch sound and seven keys
+        // The Music app, when it is installed: MP3 uploads to /music.
+        doc["music"] = AppSelection::getInstance().enabled(AppSelection::MUSIC);
 #endif
 #if BOOK32_HAS_PAGE_BOOKS
         // PDFs and CBZs are converted in the browser to pages of this size.
@@ -691,36 +694,44 @@ void WebMgr::setupEndpoints() {
                 bookUploadDone = false;
                 bookUploadOriginal = filename;
                 String safeName = filename;
+                bookUploadMusic = false;
+#if defined(BOARD_METALIO_EINK4_PLUS)
+                bookUploadMusic = request->hasParam("dir") && request->getParam("dir")->value() == "music";
+                if (bookUploadMusic && !EbookFS.exists("/music")) EbookFS.mkdir("/music");
+#endif
+                const String uploadDir = bookUploadMusic ? "/music/" : "/";
+                // Song titles keep more of their name (the card is FAT, long names are fine).
+                const unsigned nameLimit = bookUploadMusic ? 80 : 28;
 
                 int lastSlash = safeName.lastIndexOf('/');
                 if (lastSlash >= 0) safeName = safeName.substring(lastSlash + 1);
                 lastSlash = safeName.lastIndexOf('\\');
                 if (lastSlash >= 0) safeName = safeName.substring(lastSlash + 1);
 
-                if (safeName.length() > 28) {
+                if (safeName.length() > nameLimit) {
                     int dotPos = safeName.lastIndexOf('.');
                     String ext = (dotPos != -1) ? safeName.substring(dotPos) : "";
-                    safeName = safeName.substring(0, 28 - ext.length()) + ext;
+                    safeName = safeName.substring(0, nameLimit - ext.length()) + ext;
                 }
 
-                String testPath = "/" + safeName;
+                String testPath = uploadDir + safeName;
                 if (EbookFS.exists(testPath)) {
                     int dotPos = safeName.lastIndexOf('.');
                     String baseName = (dotPos != -1) ? safeName.substring(0, dotPos) : safeName;
                     String ext = (dotPos != -1) ? safeName.substring(dotPos) : "";
                     
-                    if (baseName.length() > 20) baseName = baseName.substring(0, 20);
+                    if (baseName.length() > nameLimit - 8) baseName = baseName.substring(0, nameLimit - 8);
 
                     int suffix = 1;
                     while (suffix < 100) {
                         safeName = baseName + "_" + String(suffix) + ext;
-                        testPath = "/" + safeName;
+                        testPath = uploadDir + safeName;
                         if (!EbookFS.exists(testPath)) break;
                         suffix++;
                     }
                 }
 
-                bookUploadPath = "/" + safeName;
+                bookUploadPath = uploadDir + safeName;
                 Serial.printf("Upload Start: %s (original: %s)\n", bookUploadPath.c_str(), filename.c_str());
                 bookUploadFile = EbookFS.open(bookUploadPath, FILE_WRITE);
                 if (!bookUploadFile) bookUploadFailed = true;
@@ -756,12 +767,54 @@ void WebMgr::setupEndpoints() {
                     lastSlash = origName.lastIndexOf('\\');
                     if (lastSlash >= 0) origName = origName.substring(lastSlash + 1);
 
-                    saveBookMetadata(truncatedName, origName);
+                    if (!bookUploadMusic) saveBookMetadata(truncatedName, origName);
 
                 }
             }
         }
     );
+
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    // API: songs for the Music app, in /music on the card. Uploads go through
+    // /api/books/upload?dir=music (same block writes and retries as books).
+    server->on("/api/music", HTTP_GET, [](AsyncWebServerRequest *request) {
+        AsyncResponseStream *response = request->beginResponseStream("application/json");
+        DynamicJsonDocument doc(16384);
+        JsonArray songs = doc.createNestedArray("songs");
+        File root = EbookFS.open("/music");
+        if (root && root.isDirectory()) {
+            for (File file = root.openNextFile(); file; file = root.openNextFile()) {
+                String name = file.name();
+                name = name.substring(name.lastIndexOf('/') + 1);
+                if (!file.isDirectory() && !name.startsWith(".") && name.length() > 4 &&
+                    name.substring(name.length() - 4).equalsIgnoreCase(".mp3")) {
+                    JsonObject song = songs.createNestedObject();
+                    song["name"] = name;
+                    song["size"] = file.size();
+                }
+                file.close();
+            }
+            root.close();
+        }
+        serializeJson(doc, *response);
+        request->send(response);
+    });
+
+    server->on("/api/music/delete", HTTP_DELETE, [](AsyncWebServerRequest *request) {
+        if (!request->hasParam("name")) { request->send(400, "text/plain", "Missing name"); return; }
+        const String name = request->getParam("name")->value();
+        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf("..") >= 0) {
+            request->send(400, "text/plain", "Bad name");
+            return;
+        }
+        const String path = "/music/" + name;
+        if (!EbookFS.exists(path)) { request->send(404, "text/plain", "Not found"); return; }
+        if (!EbookFS.remove(path)) { request->send(500, "text/plain", "Delete failed"); return; }
+        Serial.printf("Deleted: %s\n", path.c_str());
+        invalidateStorageStats();
+        request->send(200, "text/plain", "Deleted");
+    });
+#endif
 
     // API: Delete Book from EbookFS
     // API: a book's chapters. Answered at once from the list the reader saved;
@@ -1089,6 +1142,8 @@ void WebMgr::setupEndpoints() {
         doc["klipper"] = apps.enabled(AppSelection::KLIPPER);
         doc["inkade"] = BOOK32_HAS_INKBOY && apps.enabled(AppSelection::INKADE);
         doc["inkadeAvailable"] = bool(BOOK32_HAS_INKBOY);
+        doc["music"] = BOOK32_HAS_MUSIC && apps.enabled(AppSelection::MUSIC);
+        doc["musicAvailable"] = bool(BOOK32_HAS_MUSIC);
         serializeJson(doc, *response);
         request->send(response);
     });
@@ -1099,6 +1154,7 @@ void WebMgr::setupEndpoints() {
             if (json["todo"] | false) mask |= AppSelection::TODO;
             if (json["klipper"] | false) mask |= AppSelection::KLIPPER;
             if (json["inkade"] | false) mask |= AppSelection::INKADE;
+            if (json["music"] | false) mask |= AppSelection::MUSIC;
             if (!AppSelection::getInstance().save(mask)) {
                 request->send(500, "application/json", "{\"status\":\"error\"}");
                 return;
@@ -1186,6 +1242,36 @@ void WebMgr::setupEndpoints() {
     server->addHandler(lilygoSettingsHandler);
 #endif
 
+#if BOOK32_HAS_TOUCH
+    // Test hook: the picture as it is drawn now (the display's canvas), as a
+    // PBM image: unrotated (the X-Rotation header says how the page is
+    // turned), and 1 = white, the reverse of PBM's own meaning.
+    server->on("/api/screen.pbm", HTTP_GET, [](AsyncWebServerRequest* request) {
+        Book32Display& display = DisplayMgr::getInstance().getDisplay();
+        const uint8_t* bits = display.getBuffer();
+        if (!bits) { request->send(503, "text/plain", "no canvas"); return; }
+        const int rotation = display.getRotation();
+        const int w = (rotation & 1) ? display.height() : display.width();
+        const int h = (rotation & 1) ? display.width() : display.height();
+        const String head = "P4\n" + String(w) + " " + String(h) + "\n";
+        const size_t total = head.length() + size_t((w + 7) / 8) * h;
+        AsyncWebServerResponse* response = request->beginResponse(
+            "image/x-portable-bitmap", total, [head, bits, total](uint8_t* out, size_t room, size_t index) -> size_t {
+                size_t n = 0;
+                while (n < room && index + n < total) {
+                    const size_t at = index + n;
+                    if (at < head.length()) { out[n++] = head[at]; continue; }
+                    const size_t chunk = std::min(room - n, total - at);
+                    memcpy(out + n, bits + (at - head.length()), chunk);
+                    n += chunk;
+                }
+                return n;
+            });
+        response->addHeader("X-Rotation", String(rotation));
+        request->send(response);
+    });
+#endif
+
 #if defined(BOARD_METALIO_EINK4_PLUS)
     // Metalio: light, touch feedback and what each key does. Saved here (NVS);
     // the main loop applies the light on its next pass.
@@ -1194,7 +1280,8 @@ void WebMgr::setupEndpoints() {
         auto* response = request->beginResponseStream("application/json");
         DynamicJsonDocument doc(2048);
         doc["brightness"] = s.brightness; doc["warmth"] = s.warmth;
-        doc["volume"] = s.volume;
+        doc["volume"] = s.volume;            // games and music
+        doc["touchVolume"] = s.touchVolume;  // the click on a touch
         doc["vibration"] = s.vibrate;  // 0 off, 1 light, 2 medium, 3 strong
         doc["vibrate"] = s.vibrate != 0;
         JsonArray keys = doc.createNestedArray("keys");
@@ -1213,6 +1300,7 @@ void WebMgr::setupEndpoints() {
             if (json["brightness"].is<int>()) s.brightness = constrain(json["brightness"].as<int>(), 10, 100);
             if (json["warmth"].is<int>()) s.warmth = constrain(json["warmth"].as<int>(), 0, 100);
             if (json["volume"].is<int>()) s.volume = constrain(json["volume"].as<int>(), 0, 100);
+            if (json["touchVolume"].is<int>()) s.touchVolume = constrain(json["touchVolume"].as<int>(), 0, 100);
             if (json["vibration"].is<int>())
                 s.vibrate = constrain(json["vibration"].as<int>(), 0, MetalioControls::VIBRATE_COUNT - 1);
             else if (json["vibrate"].is<bool>())  // older pages: on = medium

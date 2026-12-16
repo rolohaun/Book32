@@ -1,0 +1,545 @@
+#include "TouchFeedback.h"
+#include "AppMusic.h"
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#include "AppHeader.h"
+#include "AppMgr.h"
+#include "BatteryMgr.h"
+#include "DisplayMgr.h"
+#include "FontMgr.h"
+#include "MetalioAudio.h"
+#include "MetalioControls.h"
+#include "SoundMgr.h"
+#include "UiScale.h"
+#include "icon_music.h"
+#include "../Book32_Core/Book32FS.h"
+#include <esp_heap_caps.h>
+#include <algorithm>
+#include <math.h>
+
+#define MINIMP3_IMPLEMENTATION
+#define MINIMP3_NO_SIMD
+#include "minimp3.h"
+
+const uint8_t* AppMusic::getIconImage() { return icon_music_160x160; }
+
+namespace {
+// Samples queued before we wait: ~70 ms at the output rate (16 kHz, on the
+// speaker and to earbuds; MetalioAudio::outputRate()).
+constexpr uint32_t BUFFER_MS = 70;
+constexpr size_t IN_SIZE = 16384;      // MP3 read buffer
+std::atomic<uint8_t> s_volume{60};
+
+void* psramAlloc(size_t bytes) {
+    void* p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : malloc(bytes);
+}
+
+// Any rate to the output rate with a windowed-sinc low-pass (32 taps, 128 phases), so
+// 44.1/48 kHz music does not alias the way a plain average would.
+class Resampler {
+public:
+    static constexpr int TAPS = 32, HALF = TAPS / 2, PHASES = 128;
+    bool begin() {
+        _table = static_cast<float*>(psramAlloc((PHASES + 1) * TAPS * sizeof(float)));
+        _buf = static_cast<float*>(psramAlloc(BUF_SIZE * sizeof(float)));
+        return _table && _buf;
+    }
+    void end() { free(_table); free(_buf); _table = _buf = nullptr; }
+    void reset() { _rate = 0; }
+    // mono in at `rate`; writes samples at `outRate` to out (room for maxOut).
+    size_t process(const int16_t* in, size_t n, unsigned rate, unsigned outRate, int16_t* out, size_t maxOut) {
+        if (rate != _rate || outRate != _outRate) setup(rate, outRate);
+        size_t produced = 0, i = 0;
+        while (i < n) {
+            const size_t take = std::min(n - i, BUF_SIZE - _len);
+            for (size_t k = 0; k < take; ++k) _buf[_len++] = in[i + k];
+            i += take;
+            while (_pos + HALF < double(_len) && produced < maxOut) {
+                const int i0 = int(_pos);
+                const int phase = int((_pos - i0) * PHASES + 0.5);
+                const float* h = _table + phase * TAPS;
+                const float* x = _buf + (i0 - HALF + 1);
+                float acc = 0;
+                for (int k = 0; k < TAPS; ++k) acc += x[k] * h[k];
+                if (acc > 32767.f) acc = 32767.f;
+                else if (acc < -32768.f) acc = -32768.f;
+                out[produced++] = int16_t(lrintf(acc));
+                _pos += _step;
+            }
+            const int drop = int(_pos) - HALF + 1;
+            if (drop > 0) {
+                memmove(_buf, _buf + drop, (_len - drop) * sizeof(float));
+                _len -= drop;
+                _pos -= drop;
+            }
+        }
+        return produced;
+    }
+
+private:
+    static constexpr size_t BUF_SIZE = 4096;
+    void setup(unsigned rate, unsigned outRate) {
+        _rate = rate;
+        _outRate = outRate;
+        _step = double(rate) / outRate;
+        // Cut off at 0.45 of the lower rate (7.2 kHz for 16 kHz out).
+        const double fc = 0.45 * std::min(rate, outRate) / double(rate);
+        for (int p = 0; p <= PHASES; ++p) {
+            double sum = 0;
+            float* row = _table + p * TAPS;
+            for (int k = 0; k < TAPS; ++k) {
+                const double d = (k - HALF + 1) - double(p) / PHASES;
+                const double x = 2 * fc * d;
+                const double sinc = fabs(x) < 1e-9 ? 1.0 : sin(M_PI * x) / (M_PI * x);
+                const double t = d / HALF;  // -1..1
+                const double w = fabs(t) >= 1 ? 0 : 0.42 + 0.5 * cos(M_PI * t) + 0.08 * cos(2 * M_PI * t);
+                row[k] = float(2 * fc * sinc * w);
+                sum += row[k];
+            }
+            for (int k = 0; k < TAPS; ++k) row[k] = float(row[k] / sum);
+        }
+        // History starts silent, the first output centred on the first input.
+        _len = TAPS;
+        for (int k = 0; k < TAPS; ++k) _buf[k] = 0;
+        _pos = HALF;
+    }
+    unsigned _rate = 0, _outRate = 0;
+    double _step = 1, _pos = 0;
+    float* _table = nullptr;
+    float* _buf = nullptr;
+    size_t _len = 0;
+};
+
+// Skips an ID3v2 tag (album art can be large) so decoding starts on audio.
+void skipId3(File& f) {
+    uint8_t h[10];
+    if (f.read(h, 10) == 10 && h[0] == 'I' && h[1] == 'D' && h[2] == '3') {
+        const uint32_t size = (uint32_t(h[6] & 0x7F) << 21) | (uint32_t(h[7] & 0x7F) << 14) |
+                              (uint32_t(h[8] & 0x7F) << 7) | (h[9] & 0x7F);
+        f.seek(10 + size + ((h[5] & 0x10) ? 10 : 0));
+    } else {
+        f.seek(0);
+    }
+}
+
+String baseName(const String& path) {
+    String name = path.substring(path.lastIndexOf('/') + 1);
+    if (name.length() > 4 && name.substring(name.length() - 4).equalsIgnoreCase(".mp3"))
+        name.remove(name.length() - 4);
+    return name;
+}
+
+String fitText(const String& text, int width, int size) {
+    FontMgr& fonts = FontMgr::getInstance();
+    if (fonts.getTextWidth(text.c_str(), size) <= width) return text;
+    String t = text;
+    while (t.length() > 1 && fonts.getTextWidth((t + "...").c_str(), size) > width) t.remove(t.length() - 1);
+    return t + "...";
+}
+
+String clock(uint32_t ms) {
+    const uint32_t s = ms / 1000;
+    char buf[16];
+    snprintf(buf, sizeof buf, "%u:%02u", unsigned(s / 60), unsigned(s % 60));
+    return buf;
+}
+
+String outputLabel() {
+    if (MetalioAudio::earbudsConnected()) return "Earbuds: " + MetalioAudio::earbudsName();
+    return "Speaker (pair earbuds in Settings)";
+}
+
+// Layout (portrait, scaled like the other Metalio screens).
+int listTop() { return AppHeader::height() + Ui::s(52); }
+int rowHeight() { return Ui::s(52); }
+int panelHeight() { return Ui::s(190); }
+enum Button { BTN_UP, BTN_PREV, BTN_PLAY, BTN_NEXT, BTN_DOWN, BTN_COUNT };
+}  // namespace
+
+// --- App lifecycle ------------------------------------------------------------
+
+void AppMusic::start() {
+    scanFiles();
+    _selected = 0;
+    _top = 0;
+    _firstDraw = true;
+    _needsRedraw = true;
+    _panelOnly = false;
+    _lastOutput = outputLabel();
+    _playing = false;
+    _paused = false;
+    _finished = false;
+    _playingIndex = -1;
+    _quit = false;
+    s_volume = MetalioControls::instance().settings().volume;
+    _taskDone = false;
+    // minimp3 keeps ~16 KB of scratch on the stack.
+    if (xTaskCreatePinnedToCore(decodeTask, "MusicDecode", 24576, this, 3, &_task, 1) != pdPASS) {
+        _task = nullptr;
+        _taskDone = true;
+        Serial.println("Music: decode task could not start (internal RAM)");
+    }
+    InputMgr::getInstance().setCallback(std::bind(&AppMusic::handleInput, this, std::placeholders::_1));
+    InputMgr::getInstance().setTouchCallback(
+        std::bind(&AppMusic::handleTouch, this, std::placeholders::_1, std::placeholders::_2));
+}
+
+void AppMusic::stop() {
+    _quit = true;
+    for (int i = 0; i < 100 && !_taskDone.load(); ++i) delay(10);
+    _task = nullptr;
+    MetalioAudio::streamStop();
+    _playing = false;
+    InputMgr::getInstance().clearCallback();
+    InputMgr::getInstance().clearTouchCallback();
+}
+
+void AppMusic::scanFiles() {
+    _files.clear();
+    auto scan = [this](const char* dir) {
+        File root = EbookFS.open(dir);
+        if (!root || !root.isDirectory()) return;
+        for (File f = root.openNextFile(); f && _files.size() < 500; f = root.openNextFile()) {
+            if (f.isDirectory()) continue;
+            String name = f.name();
+            if (name.startsWith(".")) continue;  // macOS "._" files
+            if (name.length() > 4 && name.substring(name.length() - 4).equalsIgnoreCase(".mp3")) {
+                String path = String(dir);
+                if (!path.endsWith("/")) path += "/";
+                _files.push_back(path + name.substring(name.lastIndexOf('/') + 1));
+            }
+        }
+    };
+    scan("/music");
+    scan("/");
+    std::sort(_files.begin(), _files.end(), [](const String& a, const String& b) {
+        return baseName(a).compareTo(baseName(b)) < 0;  // case-sensitive is fine for a test app
+    });
+    Serial.printf("Music: %u MP3 files\n", unsigned(_files.size()));
+}
+
+void AppMusic::play(int index) {
+    if (index < 0 || index >= int(_files.size())) return;
+    _finished = false;
+    _requestIndex = index;
+    _requestSeq.fetch_add(1);
+    _selected = index;
+    const int rows = std::max(1, (DisplayMgr::getInstance().getDisplay().height() - panelHeight() - listTop()) / rowHeight());
+    if (_selected < _top || _selected >= _top + rows) _top = std::max(0, _selected - rows / 2);
+    _panelOnly = false;
+    _needsRedraw = true;
+}
+
+void AppMusic::togglePause() {
+    if (_playingIndex.load() < 0) { play(_selected); return; }
+    const bool pause = !_paused.load();
+    _paused = pause;
+    if (pause) MetalioAudio::streamStop();
+    _panelOnly = false;  // the song's row shows the state too
+    _needsRedraw = true;
+}
+
+void AppMusic::update() {
+    const uint32_t now = millis();
+    auto& controls = MetalioControls::instance();
+    s_volume = controls.settings().volume;
+    if (int(s_volume.load()) != _lastVolume && !_needsRedraw) {
+        _needsRedraw = true;
+        _panelOnly = true;
+    }
+    if (MetalioAudio::streaming()) controls.holdAmplifier();
+    // Earbuds gone mid-song: pause, rather than carry on through the speaker.
+    const bool earbuds = MetalioAudio::earbudsConnected();
+    if (_onEarbuds && !earbuds && _playingIndex.load() >= 0 && !_paused.load()) togglePause();
+    _onEarbuds = earbuds;
+    if (_playing.load() && !_paused.load() && now - _lastIdleReset > 5000) {
+        _lastIdleReset = now;
+        BatteryMgr::getInstance().resetIdleTimer();  // no idle sleep mid-song
+    }
+    if (_finished.exchange(false)) {
+        const int next = _playingIndex.load() + 1;
+        if (next < int(_files.size())) play(next);
+        else { _playingIndex = -1; _needsRedraw = true; _panelOnly = false; }
+    }
+    if (now - _lastPanelDraw > 1000) {
+        const String out = outputLabel();
+        if (out != _lastOutput) { _lastOutput = out; _needsRedraw = true; _panelOnly = false; }
+        else if (_playing.load() && !_paused.load() && !_needsRedraw) { _needsRedraw = true; _panelOnly = true; }
+        _lastPanelDraw = now;
+        uint32_t u = _underruns.exchange(0);
+        if (u && _playing.load()) Serial.printf("Music: %u underruns\n", unsigned(u));
+    }
+}
+
+void AppMusic::forceRedraw() {
+    _firstDraw = true;
+    _panelOnly = false;
+    _needsRedraw = true;
+}
+
+void AppMusic::draw() {
+    if (!_needsRedraw) return;
+    _needsRedraw = false;
+    drawScreen(_panelOnly);
+    _panelOnly = false;
+}
+
+// --- Input ----------------------------------------------------------------------
+
+void AppMusic::handleInput(InputAction action) {
+    if (action == INPUT_NONE) return;
+    if (action == INPUT_BACK || action == INPUT_HOME) { AppMgr::getInstance().switchTo(0); return; }
+    if (_files.empty()) return;
+    const int rows = std::max(1, (DisplayMgr::getInstance().getDisplay().height() - panelHeight() - listTop()) / rowHeight());
+    if (action == INPUT_NEXT) _selected = (_selected + 1) % int(_files.size());
+    else if (action == INPUT_PREV) _selected = (_selected + int(_files.size()) - 1) % int(_files.size());
+    else if (action == INPUT_SELECT) {
+        if (_selected == _playingIndex.load()) togglePause();
+        else play(_selected);
+        return;
+    } else return;
+    if (_selected < _top) _top = _selected;
+    if (_selected >= _top + rows) _top = _selected - rows + 1;
+    _needsRedraw = true;
+}
+
+void AppMusic::handleTouch(uint16_t x, uint16_t y) {
+    Book32Display& display = DisplayMgr::getInstance().getDisplay();
+    const int w = display.width(), h = display.height();
+    if (AppHeader::hit(x, y)) {
+        SoundMgr::getInstance().beep();
+        AppMgr::getInstance().switchTo(0);
+        return;
+    }
+    const int panelTop = h - panelHeight();
+    const int rows = std::max(1, (panelTop - listTop()) / rowHeight());
+    const int buttonsTop = panelTop + Ui::s(100);
+    if (y >= buttonsTop) {
+        SoundMgr::getInstance().beep();
+        const int b = std::min(int(BTN_COUNT) - 1, int(x) * BTN_COUNT / w);
+        const int count = int(_files.size());
+        switch (b) {
+            case BTN_UP: _top = std::max(0, _top - rows); _needsRedraw = true; break;
+            case BTN_DOWN: if (_top + rows < count) _top += rows; _needsRedraw = true; break;
+            case BTN_PLAY: togglePause(); break;
+            case BTN_PREV: {
+                const int cur = _playingIndex.load();
+                // Restart the song unless it has only just begun.
+                if (cur >= 0 && _elapsedMs.load() > 3000) play(cur);
+                else if (cur > 0) play(cur - 1);
+                else if (cur == 0) play(0);
+                break;
+            }
+            case BTN_NEXT: {
+                const int cur = _playingIndex.load();
+                if (cur + 1 < count) play(cur + 1);
+                break;
+            }
+        }
+        return;
+    }
+    if (y >= listTop() && y < panelTop) {
+        const int index = _top + (int(y) - listTop()) / rowHeight();
+        if (index < int(_files.size()) && (int(y) - listTop()) / rowHeight() < rows) {
+            SoundMgr::getInstance().beep();
+            if (index == _playingIndex.load()) togglePause();
+            else play(index);
+        }
+    }
+}
+
+// --- Drawing --------------------------------------------------------------------
+
+void AppMusic::drawScreen(bool panelOnly) {
+    Book32Display& display = DisplayMgr::getInstance().getDisplay();
+    FontMgr& fonts = FontMgr::getInstance();
+    const int w = display.width(), h = display.height();
+    const int panelTop = h - panelHeight();
+    const int pad = Ui::s(16);
+    const int body = Ui::s(FONT_SIZE_BODY), small = Ui::s(FONT_SIZE_SMALL), menu = Ui::s(FONT_SIZE_MENU);
+
+    const int playing = _playingIndex.load();
+    // The list marks the song that plays: another song (or none) is a whole redraw.
+    if (playing != _drawnPlaying) panelOnly = false;
+    if (!panelOnly) _drawnPlaying = playing;
+
+    if (_firstDraw) { display.setFullWindow(); _firstDraw = false; }
+    else if (panelOnly) display.setPartialWindow(0, panelTop, w, panelHeight());
+    else display.setPartialWindow(0, 0, w, h);
+
+    display.firstPage();
+    do {
+        // The drawing is one whole frame: a panel-only update keeps the list
+        // and header already in it, and clears just the panel.
+        if (panelOnly) display.fillRect(0, panelTop, w, panelHeight(), GxEPD_WHITE);
+        else display.fillScreen(GxEPD_WHITE);
+        if (!panelOnly) {
+            AppHeader::draw(display, "Music", AppHeader::HOME);
+            fonts.drawText(display, fitText(_lastOutput, w - 2 * pad, small).c_str(), pad,
+                           AppHeader::height() + Ui::s(32), small, GxEPD_BLACK);
+            const int rows = std::max(1, (panelTop - listTop()) / rowHeight());
+            if (_files.empty()) {
+                fonts.drawText(display, "No MP3 files found.", pad, listTop() + Ui::s(36), body, GxEPD_BLACK);
+                fonts.drawText(display, "Copy .mp3 files to a /music folder", pad, listTop() + Ui::s(72), small, GxEPD_BLACK);
+                fonts.drawText(display, "on the SD card, then reopen Music.", pad, listTop() + Ui::s(100), small, GxEPD_BLACK);
+            }
+            for (int r = 0; r < rows && _top + r < int(_files.size()); ++r) {
+                const int i = _top + r;
+                const int y = listTop() + r * rowHeight();
+                const bool isPlaying = i == playing;
+                TouchFeedback::add(0, y, w, rowHeight() - Ui::s(4));
+                if (isPlaying) display.fillRect(0, y, w, rowHeight() - Ui::s(4), GxEPD_BLACK);
+                else if (i == _selected) display.drawRect(Ui::s(4), y, w - Ui::s(8), rowHeight() - Ui::s(4), GxEPD_BLACK);
+                String label = (isPlaying ? (_paused.load() ? "|| " : "> ") : "") + baseName(_files[i]);
+                fonts.drawText(display, fitText(label, w - 2 * pad, menu).c_str(), pad, y + Ui::s(34), menu,
+                               isPlaying ? GxEPD_WHITE : GxEPD_BLACK);
+            }
+            if (!_files.empty()) {
+                char pos[32];
+                snprintf(pos, sizeof pos, "%d-%d of %d", _top + 1, std::min(_top + rows, int(_files.size())), int(_files.size()));
+                fonts.drawTextRight(display, pos, w - pad, AppHeader::height() + Ui::s(32), small, GxEPD_BLACK);
+            }
+        }
+
+        // Now-playing panel and buttons.
+        display.fillRect(0, panelTop, w, Ui::s(3), GxEPD_BLACK);
+        String title = playing >= 0 ? baseName(_files[playing]) : String("Nothing playing");
+        fonts.drawText(display, fitText(title, w - 2 * pad, body).c_str(), pad, panelTop + Ui::s(38), body, GxEPD_BLACK);
+        String info;
+        if (playing >= 0) {
+            info = clock(_elapsedMs.load());
+            if (_paused.load()) info += "  paused";
+            if (_bitrate.load()) info += "   " + String(_bitrate.load()) + " kbps, " + String(_sampleRate.load() / 1000.0f, 1) + " kHz";
+        } else {
+            info = "Tap a song to play it";
+        }
+        fonts.drawText(display, info.c_str(), pad, panelTop + Ui::s(74), small, GxEPD_BLACK);
+        // Volume, on the right of the title line; it follows the volume keys.
+        _lastVolume = s_volume.load();
+        const String volume = _lastVolume ? "Volume " + String(_lastVolume) + "%" : String("Volume off");
+        fonts.drawTextRight(display, volume.c_str(), w - pad, panelTop + Ui::s(74), body, GxEPD_BLACK);
+        const char* labels[BTN_COUNT] = {"Up", "Prev", (playing >= 0 && !_paused.load()) ? "Pause" : "Play", "Next", "Down"};
+        const int by = panelTop + Ui::s(100), bh = panelHeight() - Ui::s(112);
+        // One text size for the five buttons: the largest in which every label fits.
+        int labelSize = small;
+        for (int size : {menu, body}) {
+            bool fits = true;
+            for (const char* label : labels) fits = fits && fonts.getTextWidth(label, size) <= w / BTN_COUNT - Ui::s(20);
+            if (fits) { labelSize = size; break; }
+        }
+        for (int b = 0; b < BTN_COUNT; ++b) {
+            const int x0 = b * w / BTN_COUNT, x1 = (b + 1) * w / BTN_COUNT;
+            display.drawRoundRect(x0 + Ui::s(6), by, x1 - x0 - Ui::s(12), bh, Ui::s(10), GxEPD_BLACK);
+            TouchFeedback::add(x0 + Ui::s(6), by, x1 - x0 - Ui::s(12), bh, Ui::s(10));
+            display.drawRoundRect(x0 + Ui::s(7), by + 1, x1 - x0 - Ui::s(14), bh - 2, Ui::s(9), GxEPD_BLACK);
+            const int tw = fonts.getTextWidth(labels[b], labelSize);
+            fonts.drawText(display, labels[b], (x0 + x1 - tw) / 2, by + bh / 2 + fonts.getTextHeight(labelSize) / 3,
+                           labelSize, GxEPD_BLACK);
+        }
+    } while (display.nextPage());
+    _lastPanelDraw = millis();
+}
+
+// --- Decoding -------------------------------------------------------------------
+
+void AppMusic::decodeTask(void* arg) {
+    static_cast<AppMusic*>(arg)->decodeLoop();
+    static_cast<AppMusic*>(arg)->_taskDone = true;
+    vTaskDelete(nullptr);
+}
+
+void AppMusic::decodeLoop() {
+    auto* dec = static_cast<mp3dec_t*>(psramAlloc(sizeof(mp3dec_t)));
+    auto* in = static_cast<uint8_t*>(psramAlloc(IN_SIZE));
+    auto* pcm = static_cast<int16_t*>(psramAlloc(MINIMP3_MAX_SAMPLES_PER_FRAME * sizeof(int16_t)));
+    constexpr size_t OUT_MAX = 4096;  // one MP3 frame at the output rate, even from 8 kHz MP3s
+    auto* out = static_cast<int16_t*>(psramAlloc(OUT_MAX * sizeof(int16_t)));
+    Resampler rs;
+    if (!dec || !in || !pcm || !out || !rs.begin()) {
+        Serial.println("Music: no memory for the decoder");
+        free(dec); free(in); free(pcm); free(out); rs.end();
+        return;
+    }
+    File file;
+    size_t inLen = 0;
+    bool eof = false;
+    uint32_t seq = _requestSeq.load();
+    uint64_t decoded = 0;
+    uint32_t started = 0, framesTotal = 0;
+
+    while (!_quit.load()) {
+        const uint32_t want = _requestSeq.load();
+        if (want != seq) {
+            seq = want;
+            if (file) file.close();
+            MetalioAudio::streamStop();
+            const int index = _requestIndex.load();
+            inLen = 0;
+            eof = false;
+            decoded = 0;
+            framesTotal = 0;
+            _elapsedMs = 0;
+            _bitrate = 0;
+            if (index >= 0 && index < int(_files.size())) file = EbookFS.open(_files[index], FILE_READ);
+            if (file) {
+                skipId3(file);
+                mp3dec_init(dec);
+                rs.reset();
+                _playingIndex = index;
+                _paused = false;
+                _playing = true;
+                started = millis();
+                Serial.printf("Music: playing %s\n", _files[index].c_str());
+            } else {
+                Serial.printf("Music: cannot open %s\n", index >= 0 && index < int(_files.size()) ? _files[index].c_str() : "?");
+                _playing = false;
+            }
+            continue;
+        }
+        if (!file || _paused.load()) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
+
+        uint32_t underruns, dropped, buffered;
+        MetalioAudio::streamStats(underruns, dropped, buffered);
+        if (MetalioAudio::streaming()) _underruns += underruns;
+        const unsigned outRate = MetalioAudio::outputRate();
+        if (buffered > outRate * BUFFER_MS / 1000) { vTaskDelay(pdMS_TO_TICKS(8)); continue; }
+
+        if (!eof && inLen < IN_SIZE / 2) {
+            const size_t n = file.read(in + inLen, IN_SIZE - inLen);
+            if (n == 0) eof = true;
+            inLen += n;
+        }
+        mp3dec_frame_info_t info;
+        const int samples = mp3dec_decode_frame(dec, in, int(inLen), pcm, &info);
+        if (info.frame_bytes > 0) {
+            memmove(in, in + info.frame_bytes, inLen - info.frame_bytes);
+            inLen -= info.frame_bytes;
+        }
+        if (samples > 0 && info.hz > 0) {
+            if (info.channels == 2)
+                for (int i = 0; i < samples; ++i) pcm[i] = int16_t((int32_t(pcm[2 * i]) + pcm[2 * i + 1]) / 2);
+            const size_t n = rs.process(pcm, samples, unsigned(info.hz), outRate, out, OUT_MAX);
+            // Volume 0 still sends (inaudibly) so the song keeps its pace.
+            if (n) MetalioAudio::stream(out, n, outRate, std::max<uint8_t>(1, s_volume.load()), true);
+            decoded += samples;
+            ++framesTotal;
+            _elapsedMs = uint32_t(decoded * 1000 / info.hz);
+            _bitrate = info.bitrate_kbps;
+            _sampleRate = info.hz;
+        } else if (info.frame_bytes == 0) {
+            if (eof) {
+                Serial.printf("Music: song done, %u frames in %u ms\n", unsigned(framesTotal), unsigned(millis() - started));
+                file.close();
+                _playing = false;
+                _finished = true;
+            } else if (inLen >= IN_SIZE) {
+                inLen = 0;  // a full buffer with no frame in it: skip the junk
+            }
+        }
+    }
+    if (file) file.close();
+    MetalioAudio::streamStop();
+    rs.end();
+    free(dec); free(in); free(pcm); free(out);
+}
+#endif

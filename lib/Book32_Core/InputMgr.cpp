@@ -1,4 +1,6 @@
 #include "InputMgr.h"
+#include "TouchFeedback.h"
+#include "SoundMgr.h"
 #include "BatteryMgr.h"
 #include "DisplayMgr.h"
 #include <cstdlib>
@@ -14,6 +16,7 @@ extern "C" void metalio_expander_unlock(void);
 #include "StickyGrayImage.h"
 #if defined(BOARD_METALIO_EINK4_PLUS)
 #include "MetalioBoard.h"
+#include "MetalioAudio.h"
 #include "MetalioControls.h"
 #endif
 #endif
@@ -125,6 +128,12 @@ void InputMgr::pollSerialCommands() {
             enqueueTouch(x, y);
             Serial.printf("Serial: tap %d %d\n", x, y);
         }
+        else if (sscanf(line, "mark %d %d", &x, &y) == 2) {
+            // Test hook: the button a tap at x, y would flash, left inverted in
+            // the drawing (not shown: read it with /api/screen.pbm). The next
+            // redraw puts it back.
+            Serial.printf("Serial: mark %d %d: %s\n", x, y, TouchFeedback::mark(x, y) ? "button" : "no button");
+        }
 #endif
 #if BOOK32_HAS_MULTITOUCH
         else if (!strncmp(line, "pinch ", 6) || !strncmp(line, "drag ", 5)) {
@@ -234,13 +243,64 @@ void InputMgr::pollSerialCommands() {
         }
 #if defined(BOARD_METALIO_EINK4_PLUS)
         else if (sscanf(line, "volume %d", &x) == 1) {
-            // Test hook: the overall volume (as the volume keys set it).
+            // Test hook: the game and music volume (as the volume keys set it).
             auto& controls = MetalioControls::instance();
             MetalioControls::Settings s = controls.settings();
             s.volume = constrain(x, 0, 100);
             controls.save(s);
             Serial.printf("Serial: volume %u%%\n", unsigned(s.volume));
         }
+        else if (sscanf(line, "touchvolume %d", &x) == 1) {
+            // Test hook: the touch sound's volume.
+            auto& controls = MetalioControls::instance();
+            MetalioControls::Settings s = controls.settings();
+            s.touchVolume = constrain(x, 0, 100);
+            controls.save(s);
+            Serial.printf("Serial: touch volume %u%%\n", unsigned(s.touchVolume));
+        }
+        else if (!strcmp(line, "click")) {
+            // Test hook: the touch sound and buzz, as a tap on a button makes them.
+            SoundMgr::getInstance().beep();
+            Serial.println("Serial: click");
+        }
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        else if (!strncmp(line, "earbuds ", 8)) {
+            // "earbuds scan | list | connect <address> [name] | on | off | forget"
+            const char* what = line + 8;
+            if (!strcmp(what, "scan")) MetalioAudio::scanEarbuds();
+            else if (!strcmp(what, "list")) {
+                String address, name;
+                for (size_t i = 0; MetalioAudio::device(i, address, name); ++i)
+                    Serial.printf("Earbuds: %s %s\n", address.c_str(), name.c_str());
+            }
+            else if (!strncmp(what, "connect ", 8)) {
+                String address = what + 8, name;
+                const int space = address.indexOf(' ');
+                if (space > 0) { name = address.substring(space + 1); address = address.substring(0, space); }
+                MetalioAudio::connectEarbuds(address, name);
+            }
+            else if (!strcmp(what, "on")) MetalioAudio::reconnectEarbuds();
+            else if (!strcmp(what, "off")) MetalioAudio::testSpeaker();
+            else if (!strcmp(what, "forget")) MetalioAudio::forgetEarbuds();
+            Serial.printf("Serial: %s (%s)\n", line, MetalioAudio::bluetoothStatus().c_str());
+        }
+        else if (!strncmp(line, "tone ", 5)) {
+            // A plain square-wave beep at the system volume ("tone 0" stops it).
+            const unsigned hz = unsigned(atoi(line + 5));
+            MetalioAudio::tone(hz, MetalioControls::instance().settings().volume);
+            Serial.printf("Serial: tone %u Hz\n", hz);
+        }
+        else if (!strcmp(line, "audio")) {
+            MetalioAudio::printDiagnostics();
+        }
+        else if (!strcmp(line, "chip reset")) {
+            MetalioAudio::powerCycleChip();  // the audio chip's power off and on; restarts
+        }
+        else if (!strncmp(line, "chip ", 5)) {
+            MetalioAudio::rawCommand(line + 5);
+            Serial.printf("Serial: to audio chip: %s\n", line + 5);
+        }
+#endif
         else if (!strcmp(line, "pmic")) {
             // Test hook: is the panel's power supply really off? Expander
             // port 0: P0.0 VCOM_CTRL, P0.1 PWRUP, P0.2 WAKEUP out; P0.7 PWR_GOOD in.
@@ -341,7 +401,11 @@ void InputMgr::update() {
     });
 #if defined(BOARD_METALIO_EINK4_PLUS)
     MetalioControls::instance().apply();
+    // A finger on the screen: the amplifier wakes now, for the tap's click.
+    if (_liveCount) MetalioControls::instance().fingerDown();
     pollFrontlightButton();
+    // The audio chip did not answer at start-up: its power off and on, once.
+    if (MetalioAudio::powerCycleWanted()) MetalioAudio::powerCycleChip();
 #elif BOOK32_PARALLEL_EPD
     LilygoControls::instance().apply();
     pollFrontlightButton();
@@ -375,7 +439,19 @@ void InputMgr::update() {
             return;
         }
         if (event.touch) {
-            if (touchCallback) touchCallback(event.x, event.y);
+            if (touchCallback) {
+                // A tap on a button: its sound (and buzz) at once, then the
+                // button darkens, then the app acts. The app's own beep for
+                // the tap would be a second one, late: held back.
+                SoundMgr& sound = SoundMgr::getInstance();
+                if (TouchFeedback::buttonAt(event.x, event.y)) {
+                    sound.beep();
+                    sound.holdBeeps(true);
+                }
+                TouchFeedback::press(event.x, event.y);
+                touchCallback(event.x, event.y);
+                sound.holdBeeps(false);
+            }
         } else if (callback) {
             callback(event.action);
         }

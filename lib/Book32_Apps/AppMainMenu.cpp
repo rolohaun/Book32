@@ -1,3 +1,4 @@
+#include "TouchFeedback.h"
 #include "AppMainMenu.h"
 #include "DisplayMgr.h"
 #include "AppMgr.h"
@@ -287,6 +288,7 @@ void AppMainMenu::draw() {
             }
 #endif
 
+            TouchFeedback::add(x, y, ICON_SIZE, ICON_SIZE, Ui::s(24));
             const uint8_t* icon = app->getIconImage();
             if (icon) {
                 drawIcon(display, x, y, icon);

@@ -1,4 +1,5 @@
 #include "LilygoDisplay.h"
+#include "TouchFeedback.h"
 #if BOOK32_PARALLEL_EPD
 #include <Wire.h>
 #include <driver/gpio.h>
@@ -115,8 +116,28 @@ struct FullClock {
 };
 }
 
+void LilygoDisplay::fillScreen(uint16_t color) {
+    TouchFeedback::clear();
+    GFXcanvas1::fillScreen(color);
+}
+
+// Passes of a touch-feedback flash (a normal partial update takes 4): the
+// button only has to darken visibly, and each pass costs its scan time.
+namespace { constexpr uint8_t QUICK_PASSES = 2; }
+
+void LilygoDisplay::quickRefresh() {
+    if (!quickRefreshOk() || !getBuffer() || !_panel.currentBuffer()) return;
+    ++_refreshCount;
+    FullClock clock;
+    copyCanvas(getBuffer());
+    _panel.setPasses(QUICK_PASSES, FULL_PASSES);
+    checkResult(_panel.partialUpdate(true));
+    _panel.setPasses(4, FULL_PASSES);
+}
+
 void LilygoDisplay::refresh(bool partial) {
     if (!_ready || !getBuffer() || !_panel.currentBuffer()) return;
+    ++_refreshCount;
     FullClock clock;
     stopVideo();
     if (!_ready) return;
@@ -157,6 +178,7 @@ void LilygoDisplay::setGrayPulses(const uint8_t* blacks, const uint8_t* whites) 
 }
 
 bool LilygoDisplay::drawGrayCover(uint8_t* gray, int x, int y, int w, int h) {
+    TouchFeedback::clear();  // the buttons drawn before are no longer what is shown
     using namespace LilygoLayout;
     if (!_ready || !getBuffer() || !_panel.currentBuffer() || _gaming || !gray) return false;
     int16_t* errors = static_cast<int16_t*>(ps_malloc(sizeof(int16_t) * 2 * (w + 2)));
@@ -214,6 +236,7 @@ bool LilygoDisplay::drawGrayCover(uint8_t* gray, int x, int y, int w, int h) {
 namespace { constexpr uint8_t LIVE_PASSES = 3; }  // Normal partial updates use 4
 
 bool LilygoDisplay::liveBegin() {
+    TouchFeedback::clear();  // the buttons drawn before are no longer what is shown
     if (_live) return true;
     if (!_ready || _gaming || !_panel.currentBuffer()) return false;
     stopVideo();
@@ -267,6 +290,7 @@ void LilygoDisplay::setGameMode(bool active, bool countAsPlay) {
     return;
 #endif
     stopVideo();
+    if (active) TouchFeedback::clear();  // a game's picture has none of the page's buttons
     if (!countAsPlay) _videoMs = 0;
     if (!active) {
         free(_videoHistory); _videoHistory = nullptr;

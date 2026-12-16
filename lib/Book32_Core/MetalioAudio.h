@@ -15,22 +15,28 @@ namespace MetalioAudio {
 void begin();
 bool ready();
 // A short soft click for a touch; volume 0..100. Needs the amplifier on
-// (MetalioControls does that from the main loop). Never blocks for long.
-// Skipped while a tone or a stream plays.
-void click(uint8_t volume);
-// A continuous square-wave tone for games (0 stops it), at the touch-sound volume.
+// (MetalioControls does that from the main loop). Returns at once: the sound
+// task plays it, after delayMs (the time an amplifier just switched on needs
+// before it makes a sound; 0 when it was already on). Skipped while a tone or
+// a stream plays.
+void click(uint8_t volume, uint16_t delayMs = 0);
+// A continuous square-wave tone for games (0 stops it); volume 0..100.
 void tone(unsigned hz, uint8_t volume);
 
 // Streamed sound for emulators: mono 16-bit samples at `rate` Hz, resampled
-// to the 16 kHz output and played after about 50 ms of buffering, at the
-// touch-sound volume (same curve as tone()), mixed with any tone. Never
+// to the 16 kHz output and played after about 50 ms of buffering, at
+// `volume` (same curve as tone()), mixed with any tone. Never
 // blocks: samples that do not fit are dropped, and a gap plays as silence.
 // Call from one task only (the emulator's). The stream stops by itself when
 // no samples arrive for 250 ms. The caller keeps the amplifier on
 // (MetalioControls::holdAmplifier, from the main loop) while streaming().
-void stream(const int16_t* mono, size_t frames, unsigned rate, uint8_t volume);
+// exactRate: play at `rate` as given, without following the buffer fill (for
+// a producer that paces itself by streamStats(), such as the music player).
+void stream(const int16_t* mono, size_t frames, unsigned rate, uint8_t volume, bool exactRate = false);
 void streamStop();            // silence at once; buffered samples are dropped
 bool streaming();
+// The output rate: 16000, the chip's clock, on the speaker and to earbuds.
+uint32_t outputRate();
 // Since the last call: chunks that ran dry, samples dropped (buffer full),
 // and the samples buffered now.
 void streamStats(uint32_t& underruns, uint32_t& dropped, uint32_t& buffered);
@@ -51,5 +57,17 @@ void connectEarbuds(const String& address, const String& name);
 void reconnectEarbuds();      // the remembered ones
 void forgetEarbuds();         // and back to the speaker
 String bluetoothStatus();     // a short line for the settings page
+
+// The chip did not answer at start-up (it can hang, and an ESP32 restart does
+// not reset it): the main loop then calls powerCycleChip(), which cuts the
+// chip's power for 3 s (the motor buzzes) and restarts. Once per failure.
+bool powerCycleWanted();
+void powerCycleChip();  // also serial "chip reset"
+
+// Testing, from the serial console.
+void releasePins();  // before the chip's power is cut
+void rawCommand(const String& text);  // one AT line to the chip (serial "chip ...")
+void testSpeaker();  // the speaker, earbuds still remembered (serial "earbuds off")
+void printDiagnostics();  // serial "audio"
 }
 #endif

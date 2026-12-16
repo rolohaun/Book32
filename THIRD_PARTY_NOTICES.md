@@ -195,3 +195,11 @@ Project License.
 The reader's Open Sans fonts (`Open_Sans/`) are copyright the Open Sans Project
 Authors (https://github.com/googlefonts/opensans) and are licensed under the
 SIL Open Font License, version 1.1.
+
+## minimp3 (Music app, Metalio target)
+
+The Music app decodes MP3 files with minimp3 (`lib/Apps/AppMusic/minimp3.h`):
+https://github.com/lieff/minimp3
+
+Its authors have dedicated it to the public domain under Creative Commons
+CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/

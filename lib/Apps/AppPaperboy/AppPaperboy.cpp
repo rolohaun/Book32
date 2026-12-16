@@ -1,3 +1,4 @@
+#include "TouchFeedback.h"
 #include "AppPaperboy.h"
 #include "AppHeader.h"
 #include <esp_heap_caps.h>
@@ -1130,11 +1131,13 @@ void AppPaperboy::paintPause() {
 #if defined(BOARD_METALIO_EINK4_PLUS)
     // Centred labels; bold (thick-bordered) for the main action.
     auto button = [&](const String& text, int x, int y, int w, int h, bool bold = false) {
+        TouchFeedback::add(x, y, w, h, 10);
         for (int i = 0; i < (bold ? 3 : 1); ++i) d.drawRoundRect(x+i,y+i,w-2*i,h-2*i,10,GxEPD_BLACK);
         label(d,text,x+(w-int(text.length())*12)/2,y+(h-16)/2);
     };
 #else
     auto button = [&](const String& text, int x, int y, int w, int h, bool = false) {
+        TouchFeedback::add(x, y, w, h, 8);
         d.drawRoundRect(x,y,w,h,8,GxEPD_BLACK); label(d,text,x+14,y+(h-16)/2);
     };
 #endif

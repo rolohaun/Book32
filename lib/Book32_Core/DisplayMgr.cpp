@@ -1,3 +1,4 @@
+#include "TouchFeedback.h"
 #include "DisplayMgr.h"
 #include "BootAnimation.h"
 #include "../../include/Config.h"
@@ -316,6 +317,7 @@ void DisplayMgr::renderBootScreen(uint8_t progress, const char* status) {
 }
 
 void DisplayMgr::update() {
+    TouchFeedback::tick();  // a pressed button back to normal, if nothing redrew it
 #if defined(BOARD_METALIO_EINK4_PLUS)
     display.maintain(BatteryMgr::getInstance().getLastActivityTime());
 #endif

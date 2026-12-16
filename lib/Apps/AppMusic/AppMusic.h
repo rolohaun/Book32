@@ -28,12 +28,26 @@ private:
     void handleTouch(uint16_t x, uint16_t y);
     void scanFiles();
     void play(int index);
+    void pick(int index);
+    int nextIndex(bool wrap);
+    int prevIndex(bool wrap);
+    void shuffleFrom(int first);
+    void saveOptions();
     void togglePause();
     void drawScreen(bool panelOnly);
     static void decodeTask(void* arg);
     void decodeLoop();
 
+    enum Repeat : uint8_t { REPEAT_OFF, REPEAT_ALL, REPEAT_ONE };
+
     std::vector<String> _files;  // full paths, sorted
+    // Shuffle: the songs in the order they play, and where the song that
+    // plays is in it (-1 before the first).
+    std::vector<uint16_t> _order;
+    int _orderPos = -1;
+    int _current = -1;  // the song last asked for (the decoder follows a moment later)
+    bool _shuffle = false;
+    Repeat _repeat = REPEAT_OFF;
     int _selected = 0;           // list cursor (keys)
     int _top = 0;                // first row shown
     bool _needsRedraw = false, _panelOnly = false, _firstDraw = true;

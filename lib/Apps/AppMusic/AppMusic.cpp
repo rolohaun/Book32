@@ -12,7 +12,9 @@
 #include "UiScale.h"
 #include "icon_music.h"
 #include "../Book32_Core/Book32FS.h"
+#include <Preferences.h>
 #include <esp_heap_caps.h>
+#include <esp_random.h>
 #include <algorithm>
 #include <math.h>
 
@@ -152,8 +154,14 @@ String outputLabel() {
 // Layout (portrait, scaled like the other Metalio screens).
 int listTop() { return AppHeader::height() + Ui::s(52); }
 int rowHeight() { return Ui::s(52); }
-int panelHeight() { return Ui::s(190); }
+int panelHeight() { return Ui::s(252); }
+// In the panel: the title and time, the Shuffle and Repeat choices, then the
+// five buttons.
+int optionsTop() { return Ui::s(96); }
+int optionsHeight() { return Ui::s(52); }
+int buttonsTop() { return Ui::s(160); }
 enum Button { BTN_UP, BTN_PREV, BTN_PLAY, BTN_NEXT, BTN_DOWN, BTN_COUNT };
+const char* const PREFS = "music";
 }  // namespace
 
 // --- App lifecycle ------------------------------------------------------------
@@ -166,6 +174,17 @@ void AppMusic::start() {
     _needsRedraw = true;
     _panelOnly = false;
     _lastOutput = outputLabel();
+    {
+        Preferences prefs;
+        if (prefs.begin(PREFS, true)) {
+            _shuffle = prefs.getBool("shuffle", false);
+            _repeat = Repeat(std::min<uint8_t>(prefs.getUChar("repeat", REPEAT_OFF), REPEAT_ONE));
+            prefs.end();
+        }
+    }
+    _order.clear();
+    _orderPos = -1;
+    _current = -1;
     _playing = false;
     _paused = false;
     _finished = false;
@@ -221,6 +240,7 @@ void AppMusic::scanFiles() {
 void AppMusic::play(int index) {
     if (index < 0 || index >= int(_files.size())) return;
     _finished = false;
+    _current = index;
     _requestIndex = index;
     _requestSeq.fetch_add(1);
     _selected = index;
@@ -230,8 +250,69 @@ void AppMusic::play(int index) {
     _needsRedraw = true;
 }
 
+// A song the user chose: with shuffle on, the others follow it in a new order.
+void AppMusic::pick(int index) {
+    if (_shuffle) shuffleFrom(index);
+    play(index);
+}
+
+// A new order for every song, with `first` (if any) at its start.
+void AppMusic::shuffleFrom(int first) {
+    const int count = int(_files.size());
+    _order.resize(count);
+    for (int i = 0; i < count; ++i) _order[i] = uint16_t(i);
+    for (int i = count - 1; i > 0; --i) std::swap(_order[i], _order[esp_random() % uint32_t(i + 1)]);
+    if (first >= 0 && first < count) {
+        std::swap(*std::find(_order.begin(), _order.end(), uint16_t(first)), _order[0]);
+        _orderPos = 0;
+    } else {
+        _orderPos = -1;
+    }
+}
+
+// The song after the one that plays, or -1 at the end (wrap: start again).
+// With shuffle on this also moves along the order, so play what it returns.
+int AppMusic::nextIndex(bool wrap) {
+    const int count = int(_files.size());
+    if (!count) return -1;
+    const int cur = _current;
+    if (!_shuffle) {
+        if (cur + 1 < count) return cur + 1;
+        return wrap ? 0 : -1;
+    }
+    if (int(_order.size()) != count) shuffleFrom(cur);
+    if (_orderPos + 1 < count) return _order[++_orderPos];
+    if (!wrap) return -1;
+    // Round again in a new order, which does not open with the song just heard.
+    shuffleFrom(-1);
+    if (count > 1 && _order[0] == cur) std::swap(_order[0], _order[1 + esp_random() % uint32_t(count - 1)]);
+    _orderPos = 0;
+    return _order[0];
+}
+
+int AppMusic::prevIndex(bool wrap) {
+    const int count = int(_files.size());
+    if (!count) return -1;
+    const int cur = _current;
+    if (!_shuffle) {
+        if (cur > 0) return cur - 1;
+        return wrap ? count - 1 : (cur == 0 ? 0 : -1);
+    }
+    if (int(_order.size()) != count) shuffleFrom(cur);
+    if (_orderPos > 0) return _order[--_orderPos];
+    return cur;  // the first of the order: nothing before it
+}
+
+void AppMusic::saveOptions() {
+    Preferences prefs;
+    if (!prefs.begin(PREFS, false)) return;
+    prefs.putBool("shuffle", _shuffle);
+    prefs.putUChar("repeat", _repeat);
+    prefs.end();
+}
+
 void AppMusic::togglePause() {
-    if (_playingIndex.load() < 0) { play(_selected); return; }
+    if (_playingIndex.load() < 0) { pick(_selected); return; }
     const bool pause = !_paused.load();
     _paused = pause;
     if (pause) MetalioAudio::streamStop();
@@ -257,9 +338,9 @@ void AppMusic::update() {
         BatteryMgr::getInstance().resetIdleTimer();  // no idle sleep mid-song
     }
     if (_finished.exchange(false)) {
-        const int next = _playingIndex.load() + 1;
-        if (next < int(_files.size())) play(next);
-        else { _playingIndex = -1; _needsRedraw = true; _panelOnly = false; }
+        const int next = _repeat == REPEAT_ONE ? _playingIndex.load() : nextIndex(_repeat == REPEAT_ALL);
+        if (next >= 0) play(next);
+        else { _playingIndex = -1; _current = -1; _orderPos = -1; _needsRedraw = true; _panelOnly = false; }
     }
     if (now - _lastPanelDraw > 1000) {
         const String out = outputLabel();
@@ -295,7 +376,7 @@ void AppMusic::handleInput(InputAction action) {
     else if (action == INPUT_PREV) _selected = (_selected + int(_files.size()) - 1) % int(_files.size());
     else if (action == INPUT_SELECT) {
         if (_selected == _playingIndex.load()) togglePause();
-        else play(_selected);
+        else pick(_selected);
         return;
     } else return;
     if (_selected < _top) _top = _selected;
@@ -313,11 +394,28 @@ void AppMusic::handleTouch(uint16_t x, uint16_t y) {
     }
     const int panelTop = h - panelHeight();
     const int rows = std::max(1, (panelTop - listTop()) / rowHeight());
-    const int buttonsTop = panelTop + Ui::s(100);
-    if (y >= buttonsTop) {
+    if (y >= panelTop + optionsTop() - Ui::s(4) && y < panelTop + optionsTop() + optionsHeight() + Ui::s(4)) {
+        SoundMgr::getInstance().beep();
+        if (x < w / 2) {
+            _shuffle = !_shuffle;
+            // From the song that plays, the rest follow in a new order.
+            if (_shuffle) shuffleFrom(_current);
+        } else {
+            _repeat = Repeat((_repeat + 1) % 3);
+        }
+        saveOptions();
+        Serial.printf("Music: shuffle %s, repeat %s\n", _shuffle ? "on" : "off",
+                      _repeat == REPEAT_ONE ? "one" : _repeat == REPEAT_ALL ? "all" : "off");
+        if (!_needsRedraw) _panelOnly = true;
+        _needsRedraw = true;
+        return;
+    }
+    if (y >= panelTop + buttonsTop()) {
         SoundMgr::getInstance().beep();
         const int b = std::min(int(BTN_COUNT) - 1, int(x) * BTN_COUNT / w);
         const int count = int(_files.size());
+        // Next and Prev go round the list when either repeat is on.
+        const bool wrap = _repeat != REPEAT_OFF;
         switch (b) {
             case BTN_UP: _top = std::max(0, _top - rows); _needsRedraw = true; break;
             case BTN_DOWN: if (_top + rows < count) _top += rows; _needsRedraw = true; break;
@@ -326,13 +424,11 @@ void AppMusic::handleTouch(uint16_t x, uint16_t y) {
                 const int cur = _playingIndex.load();
                 // Restart the song unless it has only just begun.
                 if (cur >= 0 && _elapsedMs.load() > 3000) play(cur);
-                else if (cur > 0) play(cur - 1);
-                else if (cur == 0) play(0);
+                else if (cur >= 0) play(prevIndex(wrap));
                 break;
             }
             case BTN_NEXT: {
-                const int cur = _playingIndex.load();
-                if (cur + 1 < count) play(cur + 1);
+                play(nextIndex(wrap));
                 break;
             }
         }
@@ -343,7 +439,7 @@ void AppMusic::handleTouch(uint16_t x, uint16_t y) {
         if (index < int(_files.size()) && (int(y) - listTop()) / rowHeight() < rows) {
             SoundMgr::getInstance().beep();
             if (index == _playingIndex.load()) togglePause();
-            else play(index);
+            else pick(index);
         }
     }
 }
@@ -418,8 +514,23 @@ void AppMusic::drawScreen(bool panelOnly) {
         _lastVolume = s_volume.load();
         const String volume = _lastVolume ? "Volume " + String(_lastVolume) + "%" : String("Volume off");
         fonts.drawTextRight(display, volume.c_str(), w - pad, panelTop + Ui::s(74), body, GxEPD_BLACK);
+        // Shuffle and Repeat: black while on.
+        const char* options[2] = {
+            _shuffle ? "Shuffle: On" : "Shuffle: Off",
+            _repeat == REPEAT_ONE ? "Repeat: One" : _repeat == REPEAT_ALL ? "Repeat: All" : "Repeat: Off"};
+        const bool optionOn[2] = {_shuffle, _repeat != REPEAT_OFF};
+        for (int o = 0; o < 2; ++o) {
+            const int x0 = o * w / 2 + Ui::s(6), ow = w / 2 - Ui::s(12);
+            const int oy = panelTop + optionsTop(), oh = optionsHeight();
+            if (optionOn[o]) display.fillRoundRect(x0, oy, ow, oh, Ui::s(10), GxEPD_BLACK);
+            else display.drawRoundRect(x0, oy, ow, oh, Ui::s(10), GxEPD_BLACK);
+            TouchFeedback::add(x0, oy, ow, oh, Ui::s(10));
+            const int tw = fonts.getTextWidth(options[o], body);
+            fonts.drawText(display, options[o], x0 + (ow - tw) / 2, oy + oh / 2 + fonts.getTextHeight(body) / 3, body,
+                           optionOn[o] ? GxEPD_WHITE : GxEPD_BLACK);
+        }
         const char* labels[BTN_COUNT] = {"Up", "Prev", (playing >= 0 && !_paused.load()) ? "Pause" : "Play", "Next", "Down"};
-        const int by = panelTop + Ui::s(100), bh = panelHeight() - Ui::s(112);
+        const int by = panelTop + buttonsTop(), bh = panelHeight() - buttonsTop() - Ui::s(12);
         // One text size for the five buttons: the largest in which every label fits.
         int labelSize = small;
         for (int size : {menu, body}) {

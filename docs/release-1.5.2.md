@@ -20,8 +20,9 @@ update from the device.
 
 - **Music.** A new app plays the MP3 files in the MicroSD card's `/music`
   folder through the speaker or Bluetooth earbuds. Upload songs on the web
-  page's new Music tab. The volume buttons change the volume, and the song
-  pauses when the earbuds are taken out or switched off. The sound is 16 kHz
+  page's new Music tab. Shuffle and Repeat (all songs, or one song) are on
+  the screen, and are remembered. The volume buttons change the volume, and
+  the song pauses when the earbuds are taken out or switched off. The sound is 16 kHz
   mono, which is what the Metalio's audio chip carries.
 - **Music is an app you choose**, like Todo, Klipper and Inkade: tick it in
   the browser flasher, or later on the web page under Settings > Apps.

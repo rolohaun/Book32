@@ -112,7 +112,8 @@ settings.
   Bluetooth speaker. With earbuds connected, music and game sound go to them;
   otherwise to the speaker.
 - **Music** plays the MP3 files in the MicroSD card's `/music` folder (upload
-  them on the web interface's Music tab, or copy them to the card). The volume
+  them on the web interface's Music tab, or copy them to the card). **Shuffle**
+  and **Repeat** (all songs, or one song) are below the song's name. The volume
   buttons change the volume; taking the earbuds out pauses the song.
 - **Settings > Light & Sound** has the front light, the touch sound's volume,
   the game and music volume, and the vibration strength.

@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <esp_heap_caps.h>
+#include "FastRam.h"
 #include <esp_system.h>
 #include <esp_random.h>  // esp_random(): no longer via esp_system.h in ESP-IDF 6
 
@@ -1189,7 +1190,7 @@ static void reset(Avr* a) {
 
 const char* inkAvrOpen(const uint8_t* hex, size_t bytes) {
     inkAvrClose();
-    Avr* a = (Avr*)heap_caps_malloc(sizeof(Avr), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    Avr* a = (Avr*)heap_caps_malloc(sizeof(Avr), BOOK32_FAST_RAM);
     if (!a) a = (Avr*)heap_caps_malloc(sizeof(Avr), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!a) return "Not enough memory for the Arduboy";
     memset(a, 0, sizeof(*a));
@@ -1204,7 +1205,7 @@ const char* inkAvrOpen(const uint8_t* hex, size_t bytes) {
     // Two sentinel words follow the program: running into them goes back to
     // 0, as running through erased flash does (its skips wrap around).
     const size_t allocated = a->flashBytes + 2 * sizeof(uint16_t);
-    a->flash = (uint16_t*)heap_caps_malloc(allocated, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    a->flash = (uint16_t*)heap_caps_malloc(allocated, BOOK32_FAST_RAM);
     if (!a->flash) a->flash = (uint16_t*)heap_caps_malloc(allocated, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (a->flash) {
         memcpy(a->flash, image, a->flashBytes);

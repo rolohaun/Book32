@@ -6,6 +6,7 @@
 #include "RomFormat.h"
 #include <setjmp.h>
 #include <esp_heap_caps.h>
+#include "FastRam.h"
 #include <esp_timer.h>
 #ifdef ESP_PLATFORM
 #include <freertos/FreeRTOS.h>
@@ -64,8 +65,9 @@ void* inkCrankAlloc(size_t bytes) {
 #if defined(BOARD_METALIO_EINK4_PLUS)
     // Internal RAM only while plenty stays free: Wi-Fi, Bluetooth, sound and
     // the SD card's DMA share it, and the S31 has speed to spare for PSRAM.
-    void* p = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= bytes + 48 * 1024
-                  ? heap_caps_calloc(1, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : NULL;
+    // (BOOK32_FAST_RAM: never the slow RTC region, which also counts as internal.)
+    void* p = heap_caps_get_free_size(BOOK32_FAST_RAM) >= bytes + 48 * 1024
+                  ? heap_caps_calloc(1, bytes, BOOK32_FAST_RAM) : NULL;
 #else
     void* p = heap_caps_calloc(1, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 #endif
@@ -318,7 +320,7 @@ const int16_t* inkGameAudio(size_t* frames, unsigned* rate) {
     if (!audioMix) {
         // 3 KB, internal RAM first: the channel loops write every sample.
         audioMix = heap_caps_malloc(2 * INK_AUDIO_MAX * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!audioMix) audioMix = heap_caps_malloc(2 * INK_AUDIO_MAX * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (!audioMix) audioMix = heap_caps_malloc(2 * INK_AUDIO_MAX * sizeof(int16_t), BOOK32_FAST_RAM);
         if (!audioMix) return NULL;
         audioAux = audioMix + INK_AUDIO_MAX;
         audioPhase = 0;

@@ -5,6 +5,7 @@
 #include "DisplayMgr.h"
 #include <cstdlib>
 #include <esp_heap_caps.h>
+#include <esp_timer.h>
 #if defined(BOARD_METALIO_EINK4_PLUS)
 extern "C" void metalio_expander_lock(void);
 extern "C" void metalio_expander_unlock(void);
@@ -125,6 +126,8 @@ void InputMgr::pollSerialCommands() {
         }
 #if BOOK32_HAS_TOUCH
         else if (sscanf(line, "tap %d %d", &x, &y) == 2) {
+            // Like a finger: activity, so the CPU leaves its idle clock.
+            BatteryMgr::getInstance().resetIdleTimer();
             enqueueTouch(x, y);
             Serial.printf("Serial: tap %d %d\n", x, y);
         }
@@ -320,6 +323,72 @@ void InputMgr::pollSerialCommands() {
                           in0 & 0xff, in0 >= 0 && (in0 & 0x80) != 0, pg, enable);
         }
 #endif
+        else if (!strcmp(line, "membench")) {
+            // Test hook: how fast each kind of memory is (8 KB, read and written).
+            struct Kind { const char* name; uint32_t caps; };
+            const Kind kinds[] = {{"main internal (DMA)", MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL},
+                                  {"RTC region", MALLOC_CAP_RTCRAM},
+                                  {"PSRAM", MALLOC_CAP_SPIRAM}};
+            for (const Kind& kind : kinds) {
+                const size_t size = 8192;
+                volatile uint32_t* p = static_cast<uint32_t*>(heap_caps_malloc(size, kind.caps));
+                if (!p) { Serial.printf("Serial: membench %s: no block\n", kind.name); continue; }
+                const int64_t t0 = esp_timer_get_time();
+                uint32_t sum = 0;
+                for (int pass = 0; pass < 100; ++pass)
+                    for (size_t i = 0; i < size / 4; ++i) { p[i] = p[i] * 3 + pass; sum += p[i]; }
+                const int64_t us = esp_timer_get_time() - t0;
+                Serial.printf("Serial: membench %s at %p: %lld us (%u)\n", kind.name, p, (long long)us, unsigned(sum & 0xFF));
+                heap_caps_free(const_cast<uint32_t*>(p));
+            }
+        }
+#if defined(BOARD_METALIO_EINK4_PLUS)
+        else if (!strcmp(line, "heap blocks")) {
+            // Test hook: what holds the main internal heap. Every block of
+            // 1 KB or more, with the task whose stack it is, and totals by size.
+            struct Walk { void* ptr[160]; uint32_t size[160]; unsigned n; uint32_t bytes[5]; uint32_t count[5]; uint32_t free; };
+            static Walk* w = nullptr;
+            if (!w) w = static_cast<Walk*>(heap_caps_malloc(sizeof(Walk), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            if (w) {
+                memset(w, 0, sizeof(*w));
+                heap_caps_walk(MALLOC_CAP_DMA, [](walker_heap_into_t, walker_block_info_t block, void* user) {
+                    Walk* walk = static_cast<Walk*>(user);
+                    if (!block.used) { walk->free += block.size; return true; }
+                    const int bucket = block.size < 128 ? 0 : block.size < 512 ? 1 : block.size < 1024 ? 2 : block.size < 4096 ? 3 : 4;
+                    walk->bytes[bucket] += block.size; ++walk->count[bucket];
+                    if (block.size >= 1024 && walk->n < 160) { walk->ptr[walk->n] = block.ptr; walk->size[walk->n++] = block.size; }
+                    return true;
+                }, w);
+                static TaskStatus_t tasks[40];
+                const UBaseType_t taskCount = uxTaskGetSystemState(tasks, 40, nullptr);
+                Serial.printf("Serial: main heap free %u; used under 128 B: %u in %u; under 512: %u in %u; under 1 KB: %u in %u; under 4 KB: %u in %u; larger: %u in %u\n",
+                              unsigned(w->free), unsigned(w->bytes[0]), unsigned(w->count[0]), unsigned(w->bytes[1]), unsigned(w->count[1]),
+                              unsigned(w->bytes[2]), unsigned(w->count[2]), unsigned(w->bytes[3]), unsigned(w->count[3]),
+                              unsigned(w->bytes[4]), unsigned(w->count[4]));
+                for (unsigned i = 0; i < w->n; ++i) {
+                    const char* owner = "";
+                    for (UBaseType_t t = 0; t < taskCount; ++t)
+                        if (static_cast<void*>(tasks[t].pxStackBase) == w->ptr[i]) owner = tasks[t].pcTaskName;
+                    Serial.printf("Serial: block %p %u %s\n", w->ptr[i], unsigned(w->size[i]), owner);
+                }
+                for (UBaseType_t t = 0; t < taskCount; ++t)
+                    Serial.printf("Serial: task %s stack at %p, %u bytes never used\n", tasks[t].pcTaskName,
+                                  static_cast<void*>(tasks[t].pxStackBase), unsigned(tasks[t].usStackHighWaterMark));
+            }
+        }
+        else if (!strncmp(line, "extmem ", 7)) {
+            // Test hook: plain malloc() of this many bytes or more prefers PSRAM.
+            heap_caps_malloc_extmem_enable(size_t(atoi(line + 7)));
+            Serial.printf("Serial: malloc prefers PSRAM from %d bytes\n", atoi(line + 7));
+        }
+#endif
+        else if (!strcmp(line, "heap regions")) {
+            // Test hook: every internal heap region, and how many tasks exist.
+            Serial.printf("Serial: %u tasks; internal total %u, DMA total %u\n", unsigned(uxTaskGetNumberOfTasks()),
+                          unsigned(heap_caps_get_total_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                          unsigned(heap_caps_get_total_size(MALLOC_CAP_DMA)));
+            heap_caps_print_heap_info(MALLOC_CAP_INTERNAL);
+        }
         else if (!strcmp(line, "heap")) {
             // Test hook: internal RAM (Wi-Fi and Bluetooth need it) and PSRAM.
             // (No largest-block query on the 16 MB PSRAM: that walk holds the

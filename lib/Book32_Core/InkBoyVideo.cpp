@@ -4,12 +4,13 @@
 #include <cstring>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
+#include "FastRam.h"
 
 using namespace InkBoyDrive;
 
 namespace {
 void* internal(size_t bytes) {
-    void* p = heap_caps_calloc(1, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    void* p = heap_caps_calloc(1, bytes, BOOK32_FAST_RAM);
     return p ? p : heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 void sleepUntil(int64_t deadline) {

@@ -22,6 +22,8 @@ public:
     void draw() override;
     void forceRedraw() override;
     bool allowsIdleCpu() override { return !_playing.load(); }
+    // Diagnostics: what the decode task is doing (for a stuck main loop).
+    static const char* decodeStage();
 
 private:
     void handleInput(InputAction action);
@@ -55,13 +57,14 @@ private:
     String _lastOutput;
     int _lastVolume = -1;  // volume last drawn: a change redraws the panel at once
     int _drawnPlaying = -1;  // the song the list last marked as playing
+    String _message;  // shown while nothing plays: why the last song stopped
     bool _onEarbuds = false;  // last seen: losing them mid-song pauses it
 
     // Shared with the decode task.
     std::atomic<int> _requestIndex{-1};
     std::atomic<uint32_t> _requestSeq{0};
     std::atomic<int> _playingIndex{-1};
-    std::atomic<bool> _playing{false}, _paused{false}, _finished{false}, _quit{false}, _taskDone{true};
+    std::atomic<bool> _playing{false}, _paused{false}, _finished{false}, _failed{false}, _quit{false}, _taskDone{true};
     std::atomic<uint32_t> _elapsedMs{0}, _bitrate{0}, _sampleRate{0};
     std::atomic<uint32_t> _underruns{0};
     TaskHandle_t _task = nullptr;

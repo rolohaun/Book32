@@ -1,5 +1,6 @@
 #include "LilygoDisplay.h"
 #include "TouchFeedback.h"
+#include "FastRam.h"
 #if BOOK32_PARALLEL_EPD
 #include <Wire.h>
 #include <driver/gpio.h>
@@ -443,8 +444,8 @@ bool LilygoDisplay::refreshGame(bool clean, bool smooth) {
         if(_nesGame && landscape) _videoHistory = (uint8_t*)ps_malloc(stateBytes);
         else if(_nesGame) {
             NesHistoryMemory::allocate(_nesHistoryBanks,
-                [](){return heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);},
-                [](size_t bytes){return (uint8_t*)heap_caps_malloc(bytes,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);},
+                [](){return heap_caps_get_free_size(BOOK32_FAST_RAM);},
+                [](size_t bytes){return (uint8_t*)heap_caps_malloc(bytes,BOOK32_FAST_RAM);},
                 [](size_t bytes){return (uint8_t*)ps_malloc(bytes);},
                 [](uint8_t* bank){free(bank);});
         }

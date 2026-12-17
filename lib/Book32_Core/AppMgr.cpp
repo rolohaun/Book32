@@ -2,6 +2,7 @@
 #include "Config.h"
 #include "InputMgr.h"
 #include "RomStorage.h"
+#include <esp_heap_caps.h>
 
 AppMgr::AppMgr() {}
 
@@ -30,9 +31,17 @@ void AppMgr::switchTo(int index) {
         const uint32_t started = millis();
         currentApp->draw(); // Initial draw
         InputMgr::getInstance().dropInputBefore(millis());
-        Serial.printf("Switch %s -> %s: stop %lu ms, start %lu ms, draw %lu ms\n", from, currentApp->getName(),
+        // Free internal RAM with every switch: a slow loss shows in the log
+        // long before an app runs short (games slow down, SD reads fail).
+        Serial.printf("Switch %s -> %s: stop %lu ms, start %lu ms, draw %lu ms; free internal %u (DMA %u, largest %u; slow RTC region used %u), %u tasks\n",
+                      from, currentApp->getName(),
                       (unsigned long)(stopped - began), (unsigned long)(started - stopped),
-                      (unsigned long)(millis() - started));
+                      (unsigned long)(millis() - started),
+                      unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                      unsigned(heap_caps_get_free_size(MALLOC_CAP_DMA)),
+                      unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_DMA)),
+                      unsigned(heap_caps_get_total_size(MALLOC_CAP_RTCRAM) - heap_caps_get_free_size(MALLOC_CAP_RTCRAM)),
+                      unsigned(uxTaskGetNumberOfTasks()));
     }
 }
 

@@ -11,7 +11,13 @@ static inline uint32_t inkNesRead32(const void* p) { uint32_t v;memcpy(&v,p,4);r
 #include <esp_heap_caps.h>
 #include <esp_attr.h>
 static inline void* inkNesAlloc(size_t bytes) {
+    // The Metalio's RTC memory counts as internal but is very slow (FastRam.h):
+    // DMA-capable memory leaves it out.
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    void* p = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+#else
     void* p = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#endif
     return p ? p : heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 #define malloc inkNesAlloc

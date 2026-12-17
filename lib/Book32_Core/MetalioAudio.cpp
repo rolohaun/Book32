@@ -7,6 +7,7 @@
 #include <vector>
 #include <Preferences.h>
 #include "DisplayMgr.h"
+#include "FastRam.h"
 #include "MetalioBoard.h"
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
@@ -180,7 +181,7 @@ bool soundTaskReady() {
             heap_caps_malloc(TONE_FRAMES * 2 * sizeof(int32_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
         if (!s_toneBuffer) return false;
     }
-    if (xTaskCreate(soundTask, "MetalioTone", 3072, nullptr, 4, &s_toneTask) != pdPASS) {
+    if (createFastTask(soundTask, "MetalioTone", 3072, nullptr, 4, &s_toneTask, tskNO_AFFINITY) != pdPASS) {
         s_toneTask = nullptr;
         return false;
     }

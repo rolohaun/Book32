@@ -4,6 +4,7 @@
 #include "AppHeader.h"
 #include "AppMgr.h"
 #include "BatteryMgr.h"
+#include "FastRam.h"
 #include "DisplayMgr.h"
 #include "FontMgr.h"
 #include "MetalioAudio.h"
@@ -24,12 +25,14 @@
 
 const uint8_t* AppMusic::getIconImage() { return icon_music_160x160; }
 
+
 namespace {
 // Samples queued before we wait: ~70 ms at the output rate (16 kHz, on the
 // speaker and to earbuds; MetalioAudio::outputRate()).
 constexpr uint32_t BUFFER_MS = 70;
 constexpr size_t IN_SIZE = 16384;      // MP3 read buffer
 std::atomic<uint8_t> s_volume{60};
+std::atomic<const char*> s_stage{"not running"};
 
 void* psramAlloc(size_t bytes) {
     void* p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -188,12 +191,17 @@ void AppMusic::start() {
     _playing = false;
     _paused = false;
     _finished = false;
+    _failed = false;
+    _message = "";
     _playingIndex = -1;
     _quit = false;
     s_volume = MetalioControls::instance().settings().volume;
     _taskDone = false;
-    // minimp3 keeps ~16 KB of scratch on the stack.
-    if (xTaskCreatePinnedToCore(decodeTask, "MusicDecode", 24576, this, 3, &_task, 1) != pdPASS) {
+    // minimp3 keeps ~16 KB of scratch on the stack. The stack is in PSRAM:
+    // the main heap rarely has 24 KB in one piece, and what is left over is
+    // the slow RTC region (FastRam.h), where decoding cannot keep up.
+    if (xTaskCreatePinnedToCoreWithCaps(decodeTask, "MusicDecode", 24576, this, 3, &_task, 1,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         _task = nullptr;
         _taskDone = true;
         Serial.println("Music: decode task could not start (internal RAM)");
@@ -205,7 +213,12 @@ void AppMusic::start() {
 
 void AppMusic::stop() {
     _quit = true;
-    for (int i = 0; i < 100 && !_taskDone.load(); ++i) delay(10);
+    for (int i = 0; i < 500 && !_taskDone.load(); ++i) delay(10);
+    // The task waits, suspended, to be deleted from here (its stack was
+    // allocated for it). One still busy after 5 s (a card that does not
+    // answer) is left alone rather than killed while it holds the card.
+    if (_task && _taskDone.load()) vTaskDeleteWithCaps(_task);
+    else if (_task) Serial.println("Music: the decoder did not stop; left running");
     _task = nullptr;
     MetalioAudio::streamStop();
     _playing = false;
@@ -240,6 +253,9 @@ void AppMusic::scanFiles() {
 void AppMusic::play(int index) {
     if (index < 0 || index >= int(_files.size())) return;
     _finished = false;
+    _failed = false;
+    _message = "";
+    BatteryMgr::getInstance().resetIdleTimer();  // full CPU speed before the decoder starts
     _current = index;
     _requestIndex = index;
     _requestSeq.fetch_add(1);
@@ -336,6 +352,11 @@ void AppMusic::update() {
     if (_playing.load() && !_paused.load() && now - _lastIdleReset > 5000) {
         _lastIdleReset = now;
         BatteryMgr::getInstance().resetIdleTimer();  // no idle sleep mid-song
+    }
+    if (_failed.exchange(false)) {
+        _playingIndex = -1; _current = -1; _orderPos = -1;
+        _message = "Could not read the song from the card";
+        _needsRedraw = true; _panelOnly = false;
     }
     if (_finished.exchange(false)) {
         const int next = _repeat == REPEAT_ONE ? _playingIndex.load() : nextIndex(_repeat == REPEAT_ALL);
@@ -507,7 +528,7 @@ void AppMusic::drawScreen(bool panelOnly) {
             if (_paused.load()) info += "  paused";
             if (_bitrate.load()) info += "   " + String(_bitrate.load()) + " kbps, " + String(_sampleRate.load() / 1000.0f, 1) + " kHz";
         } else {
-            info = "Tap a song to play it";
+            info = _message.length() ? _message : String("Tap a song to play it");
         }
         fonts.drawText(display, info.c_str(), pad, panelTop + Ui::s(74), small, GxEPD_BLACK);
         // Volume, on the right of the title line; it follows the volume keys.
@@ -553,10 +574,13 @@ void AppMusic::drawScreen(bool panelOnly) {
 
 // --- Decoding -------------------------------------------------------------------
 
+const char* AppMusic::decodeStage() { return s_stage.load(); }
+
 void AppMusic::decodeTask(void* arg) {
     static_cast<AppMusic*>(arg)->decodeLoop();
+    s_stage = "not running";
     static_cast<AppMusic*>(arg)->_taskDone = true;
-    vTaskDelete(nullptr);
+    vTaskSuspend(nullptr);  // stop() deletes it
 }
 
 void AppMusic::decodeLoop() {
@@ -577,11 +601,13 @@ void AppMusic::decodeLoop() {
     uint32_t seq = _requestSeq.load();
     uint64_t decoded = 0;
     uint32_t started = 0, framesTotal = 0;
+    int readErrors = 0;
 
     while (!_quit.load()) {
         const uint32_t want = _requestSeq.load();
         if (want != seq) {
             seq = want;
+            s_stage = "opening the song";
             if (file) file.close();
             MetalioAudio::streamStop();
             const int index = _requestIndex.load();
@@ -589,6 +615,7 @@ void AppMusic::decodeLoop() {
             eof = false;
             decoded = 0;
             framesTotal = 0;
+            readErrors = 0;
             _elapsedMs = 0;
             _bitrate = 0;
             if (index >= 0 && index < int(_files.size())) file = EbookFS.open(_files[index], FILE_READ);
@@ -607,7 +634,8 @@ void AppMusic::decodeLoop() {
             }
             continue;
         }
-        if (!file || _paused.load()) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
+        if (!file || _paused.load()) { s_stage = "idle"; vTaskDelay(pdMS_TO_TICKS(20)); continue; }
+        s_stage = "waiting for room";
 
         uint32_t underruns, dropped, buffered;
         MetalioAudio::streamStats(underruns, dropped, buffered);
@@ -616,11 +644,26 @@ void AppMusic::decodeLoop() {
         if (buffered > outRate * BUFFER_MS / 1000) { vTaskDelay(pdMS_TO_TICKS(8)); continue; }
 
         if (!eof && inLen < IN_SIZE / 2) {
+            s_stage = "reading the card";
             const size_t n = file.read(in + inLen, IN_SIZE - inLen);
-            if (n == 0) eof = true;
+            if (n == 0) {
+                // The end, or a read that failed (the card, or no memory for
+                // the SD driver): try again a few times, then stop rather
+                // than run through the list as if every song had ended.
+                if (file.position() >= file.size()) eof = true;
+                else if (++readErrors > 20) {
+                    Serial.printf("Music: cannot read the song at %u of %u bytes\n", unsigned(file.position()), unsigned(file.size()));
+                    file.close();
+                    MetalioAudio::streamStop();
+                    _playing = false;
+                    _failed = true;
+                    continue;
+                } else { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
+            } else readErrors = 0;
             inLen += n;
         }
         mp3dec_frame_info_t info;
+        s_stage = "decoding";
         const int samples = mp3dec_decode_frame(dec, in, int(inLen), pcm, &info);
         if (info.frame_bytes > 0) {
             memmove(in, in + info.frame_bytes, inLen - info.frame_bytes);
@@ -629,11 +672,17 @@ void AppMusic::decodeLoop() {
         if (samples > 0 && info.hz > 0) {
             if (info.channels == 2)
                 for (int i = 0; i < samples; ++i) pcm[i] = int16_t((int32_t(pcm[2 * i]) + pcm[2 * i + 1]) / 2);
+            s_stage = "resampling";
             const size_t n = rs.process(pcm, samples, unsigned(info.hz), outRate, out, OUT_MAX);
+            s_stage = "sending";
             // Volume 0 still sends (inaudibly) so the song keeps its pace.
             if (n) MetalioAudio::stream(out, n, outRate, std::max<uint8_t>(1, s_volume.load()), true);
             decoded += samples;
             ++framesTotal;
+            // This task outranks the main loop on its core: always leave it a
+            // turn, even when decoding cannot keep up (the CPU on its idle
+            // clock), or the loop that speeds the CPU up again never runs.
+            vTaskDelay(1);
             _elapsedMs = uint32_t(decoded * 1000 / info.hz);
             _bitrate = info.bitrate_kbps;
             _sampleRate = info.hz;

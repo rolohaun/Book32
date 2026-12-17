@@ -2,6 +2,7 @@
 #include "AppPaperboy.h"
 #include "AppHeader.h"
 #include <esp_heap_caps.h>
+#include "FastRam.h"
 #if defined(BOARD_LILYGO_T5S3_PRO) || defined(BOARD_SEEED_STICKY) || defined(BOARD_METALIO_EINK4_PLUS)
 #include "ConsoleCore.h"
 #include "RomFormat.h"
@@ -103,7 +104,7 @@ uint8_t* allocateFrame(size_t bytes) {
     // keep the internal heap available for the display worker and history.
     // openBook promotes these to internal RAM for GB only, after selection.
     uint8_t* frame = (uint8_t*)ps_calloc(bytes, 1);
-    return frame ? frame : (uint8_t*)heap_caps_calloc(bytes, 1, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return frame ? frame : (uint8_t*)heap_caps_calloc(bytes, 1, BOOK32_FAST_RAM);
 }
 // Verify a complete temporary file before replacing the previous slot. The
 // .bak also provides recovery if power is lost between the two FAT renames.
@@ -176,7 +177,7 @@ void AppPaperboy::start() {
     if (!_packedFrame) _packedFrame = allocateFrame(GameViewport::PACKED_BYTES);
     if (!_workFrame) _workFrame = allocateFrame(160 * 144);
     if (_mutex && _frameMutex && _latest && _snapshot && _packedFrame && _workFrame && !_task)
-        xTaskCreatePinnedToCore(run, "InkBoy", 12288, this, 1, &_task, 0);
+        createFastTask(run, "InkBoy", 12288, this, 1, &_task, 0);  // its stack never in the slow RTC region
     scan();
     if (!_task || !_latest || !_snapshot || !_packedFrame || !_workFrame) _message = "Not enough memory for emulator";
 }

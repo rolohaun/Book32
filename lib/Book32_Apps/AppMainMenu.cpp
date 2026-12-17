@@ -61,9 +61,28 @@ struct MenuDirtyRect {
     int h;
 };
 
+// The update card. Every board shows one on the main menu when an update is
+// ready: a tile in the next free place of the 2 x 3 grid, or, when all six
+// places hold apps (the Metalio with every app), a bar under the tiles, whose
+// rows move closer to make room.
+enum class UpdateCard : uint8_t { NONE, TILE, BAR };
+static constexpr int MENU_PLACES = 6;
+static constexpr int MENU_ROW_COMPACT = Ui::y(215);
+static UpdateCard updateCardFor(size_t tiles, bool available) {
+    if (!available) return UpdateCard::NONE;
+    return tiles < MENU_PLACES ? UpdateCard::TILE : UpdateCard::BAR;
+}
+// The layout as last drawn: taps are tested against what is on the screen.
+static UpdateCard s_card = UpdateCard::NONE;
+static int s_rowHeight = MENU_ROW_HEIGHT;
+
+static MenuDirtyRect menuBarRect(int screenW) {
+    return {Ui::s(30), MENU_START_Y + 3 * MENU_ROW_COMPACT - Ui::s(4), screenW - 2 * Ui::s(30), Ui::s(50)};
+}
+
 static MenuDirtyRect menuItemRect(int index, int screenW) {
     const int COLS = 2;
-    const int ROW_HEIGHT = MENU_ROW_HEIGHT;
+    const int ROW_HEIGHT = s_rowHeight;
     const int START_Y = MENU_START_Y;
     int colWidth = screenW / COLS;
     int idx = index - 1;
@@ -109,26 +128,24 @@ void AppMainMenu::stop() {
 void AppMainMenu::handleTouch(uint16_t x, uint16_t y) {
     AppMgr& appMgr = AppMgr::getInstance();
     std::vector<App*>& apps = appMgr.getApps();
-#if BOOK32_HAS_TOUCH
-    int maxSelectable = static_cast<int>(apps.size()) - 1;
-#else
-    int maxSelectable = static_cast<int>(apps.size()) - 1 + (updateAvailable() ? 1 : 0);
-    int updateIndex = static_cast<int>(apps.size());
-#endif
+    // The update card as it is on the screen (s_card): a tile after the apps, or a bar.
+    const int updateIndex = static_cast<int>(apps.size());
+    const int maxSelectable = updateIndex - 1 + (s_card == UpdateCard::TILE ? 1 : 0);
+    if (s_card == UpdateCard::BAR) {
+        const MenuDirtyRect bar = menuBarRect(SCREEN_WIDTH);
+        if (x >= bar.x && x < bar.x + bar.w && y >= bar.y && y < bar.y + bar.h) {
+            SoundMgr::getInstance().beep();
+            GitHubMgr::getInstance().triggerUpdate(SYSTEM_VERSION);
+            return;
+        }
+    }
     for (int index = 1; index <= maxSelectable; ++index) {
         MenuDirtyRect rect = menuItemRect(index, SCREEN_WIDTH);
         if (x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h) {
             selectedIndex = index;
             SoundMgr::getInstance().beep();
-#if BOOK32_HAS_TOUCH
-            if (index < static_cast<int>(apps.size())) appMgr.switchTo(index);
-#else
-            if (updateAvailable() && index == updateIndex) {
-                GitHubMgr::getInstance().triggerUpdate(SYSTEM_VERSION);
-            } else if (index < static_cast<int>(apps.size())) {
-                appMgr.switchTo(index);
-            }
-#endif
+            if (index == updateIndex) GitHubMgr::getInstance().triggerUpdate(SYSTEM_VERSION);
+            else appMgr.switchTo(index);
             return;
         }
     }
@@ -225,8 +242,11 @@ void AppMainMenu::draw() {
     int16_t screenH = display.height();  // 800
 
     // Layout constants
+    _shownUpdate = updateAvailable();
+    s_card = updateCardFor(apps.size() - 1, _shownUpdate);
+    s_rowHeight = s_card == UpdateCard::BAR ? MENU_ROW_COMPACT : MENU_ROW_HEIGHT;
     const int COLS = 2;
-    const int ROW_HEIGHT = MENU_ROW_HEIGHT;
+    const int ROW_HEIGHT = s_rowHeight;
     const int START_Y = MENU_START_Y;
 
 #if !BOOK32_HAS_TOUCH
@@ -324,11 +344,8 @@ void AppMainMenu::draw() {
 #endif
         }
 
-        // The original Book32 keeps its virtual update tile. Sticky keeps its
-        // fourth tile dedicated to Settings and installs updates from the web UI.
-#if !BOOK32_HAS_TOUCH
-        _shownUpdate = updateAvailable();
-        if (_shownUpdate) {
+        // The update card (see UpdateCard): a tile after the apps on every board...
+        if (s_card == UpdateCard::TILE) {
             int i = apps.size(); // Index for update app (virtual index)
             int idx = i - 1;
             int col = idx % COLS;
@@ -337,12 +354,15 @@ void AppMainMenu::draw() {
             int x = col * colWidth + (colWidth - ICON_SIZE) / 2;
             int y = START_Y + row * ROW_HEIGHT;
 
+#if !BOOK32_HAS_TOUCH
              if ((int)i == selectedIndex) {
                  // Selection Box
                 display.drawRect(x - 8, y - 8, ICON_SIZE + 16, ICON_SIZE + 16, GxEPD_BLACK);
                 display.drawRect(x - 7, y - 7, ICON_SIZE + 14, ICON_SIZE + 14, GxEPD_BLACK);
             }
+#endif
 
+            TouchFeedback::add(x, y, ICON_SIZE, ICON_SIZE, Ui::s(24));
             drawIcon(display, x, y, icon_update_160x160);
 
             String updateText = "Update " + HomeServices::getInstance().updateVersion();
@@ -350,7 +370,18 @@ void AppMainMenu::draw() {
             int nameX = x + (ICON_SIZE - nameWidth) / 2;
             fontMgr.drawText(display, updateText.c_str(), nameX, y + ICON_SIZE + Ui::s(25), MENU_FONT, GxEPD_BLACK);
         }
-#endif
+        // ...or a bar under them when every place holds an app.
+        if (s_card == UpdateCard::BAR) {
+            const MenuDirtyRect bar = menuBarRect(screenW);
+            const int radius = Ui::s(12);
+            display.fillRoundRect(bar.x, bar.y, bar.w, bar.h, radius, GxEPD_BLACK);
+            display.fillRoundRect(bar.x + 3, bar.y + 3, bar.w - 6, bar.h - 6, radius - 3, GxEPD_WHITE);
+            TouchFeedback::add(bar.x, bar.y, bar.w, bar.h, radius);
+            const String text = "Update " + HomeServices::getInstance().updateVersion() + "  -  tap to install";
+            const int textW = fontMgr.getTextWidth(text.c_str(), MENU_FONT);
+            fontMgr.drawText(display, text.c_str(), bar.x + (bar.w - textW) / 2, bar.y + bar.h / 2 + Ui::s(7),
+                             MENU_FONT, GxEPD_BLACK);
+        }
 
         // === Footer: the buttons' hint on the Book32, then the home footer ===
 #if !BOOK32_HAS_TOUCH

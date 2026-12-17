@@ -7,6 +7,8 @@
 #include "../Book32_Core/DisplayMgr.h"
 #include "../Book32_Core/FontMgr.h"
 #include "../Book32_Core/BatteryMgr.h"
+#include "../Book32_Core/AppMgr.h"
+#include <atomic>
 #if BOOK32_PARALLEL_EPD
 #include "NetworkWork.h"
 #include <WiFiClientSecure.h>
@@ -366,19 +368,39 @@ bool GitHubMgr::performFilesystemUpdate(const char* url, bool restartAfter, int 
     return false;
 }
 
+// The update chosen on the device itself (Book32's Update button).
+//
+// It runs on its own task with a 16 KB stack, as the web page's update does,
+// while the caller (the main loop) waits. Run directly on the main loop's 8 KB
+// stack, the download's TLS handshake overflowed it and the device restarted
+// with nothing installed. It also installs the web files, not only the
+// firmware, so the two cannot end up at different versions.
 void GitHubMgr::triggerUpdate(const char* currentVersion) {
     Serial.println("Triggering Update Check...");
-    UpdateInfo info = checkUpdate(currentVersion);
-    if (info.available && info.hasFirmware) {
-        Serial.printf("Update Available: %s. Starting firmware download.\n", info.version.c_str());
-        performFirmwareUpdate(info.firmwareUrl.c_str(), true, 1, 1);
-    } else {
-        Serial.println("No firmware update available.");
+    FullSpeedHold fullSpeed;  // taken here, on the main loop, which then waits below
+    struct Job { const char* version; std::atomic<bool> done; };
+    static Job job;
+    job.version = currentVersion;
+    job.done = false;
+    if (xTaskCreatePinnedToCore([](void* argument) {
+            Job* j = static_cast<Job*>(argument);
+            GitHubMgr::getInstance().performFullUpdate(j->version);  // restarts when it installs something
+            j->done = true;
+            vTaskDelete(nullptr);
+        }, "OTA_Task", 16384, &job, 1, nullptr, 1) != pdPASS) {
+        Serial.println("Update: could not start the update task");
+        return;
     }
+    while (!job.done.load()) delay(50);
+    Serial.println("Update: nothing was installed");
+    if (App* app = AppMgr::getInstance().getCurrentApp()) app->forceRedraw();  // over the progress screen
 }
 
 bool GitHubMgr::performFullUpdate(const char* currentVersion) {
     Serial.println("Starting full update check...");
+    // Full speed for the whole download: at the reader's 80 MHz idle clock
+    // the 2 MB firmware took over a minute.
+    FullSpeedHold fullSpeed;
     UpdateInfo info = checkUpdate(currentVersion);
 
     if (!info.available) {

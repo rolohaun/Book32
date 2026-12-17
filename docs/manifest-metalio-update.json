@@ -1,6 +1,6 @@
 {
     "name":  "InkDeck for Metalio E-INK4 Plus",
-    "version":  "1.5.3",
+    "version":  "1.5.4",
     "new_install_prompt_erase":  true,
     "new_install_improv_wait_time":  0,
     "builds":  [
@@ -9,23 +9,23 @@
                        "parts":  [
                                      {
                                          "offset":  8192,
-                                         "path":  "firmware/inkdeck-metalio-bootloader-v1.5.3.bin"
+                                         "path":  "firmware/inkdeck-metalio-bootloader-v1.5.4.bin"
                                      },
                                      {
                                          "offset":  32768,
-                                         "path":  "firmware/inkdeck-metalio-partitions-v1.5.3.bin"
+                                         "path":  "firmware/inkdeck-metalio-partitions-v1.5.4.bin"
                                      },
                                      {
                                          "offset":  57344,
-                                         "path":  "firmware/inkdeck-metalio-boot-app-v1.5.3.bin"
+                                         "path":  "firmware/inkdeck-metalio-boot-app-v1.5.4.bin"
                                      },
                                      {
                                          "offset":  65536,
-                                         "path":  "firmware/inkdeck-metalio-firmware-v1.5.3.bin"
+                                         "path":  "firmware/inkdeck-metalio-firmware-v1.5.4.bin"
                                      },
                                      {
                                          "offset":  8454144,
-                                         "path":  "firmware/inkdeck-metalio-littlefs-v1.5.3.bin"
+                                         "path":  "firmware/inkdeck-metalio-littlefs-v1.5.4.bin"
                                      }
                                  ],
                        "improv":  false

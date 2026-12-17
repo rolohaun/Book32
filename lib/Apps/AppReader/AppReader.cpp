@@ -884,7 +884,7 @@ void AppReader::handleInput(InputAction action) {
             if (_selectedBookIndex == -1) {
                 pressLibraryButton(LibraryButton::MENU);
             } else if (book == -1) {
-                pressLibraryButton(libraryButton());
+                pressLibraryButton(actionOfItem(_selectedBookIndex));
             } else if (book >= 0 && book < static_cast<int>(_books.size())) {
                 openBook(_books[book].path.c_str());
             }
@@ -911,12 +911,20 @@ void AppReader::backToLibrary() {
     _needsRedraw = true;
 }
 
-AppReader::LibraryButton AppReader::libraryButton() const {
-#if BOOK32_HAS_TOUCH
-    return LibraryButton::SETTINGS;
-#else
-    return HomeServices::getInstance().updateAvailable() ? LibraryButton::UPDATE : LibraryButton::NONE;
-#endif
+uint8_t AppReader::shelfActionMask() const {
+    if (!_home) return 0;
+    return (BOOK32_HAS_TOUCH ? ACTION_SETTINGS : 0) |
+           (HomeServices::getInstance().updateAvailable() ? ACTION_UPDATE : 0);
+}
+
+AppReader::LibraryButton AppReader::actionOfItem(int item) const {
+    if (bookOfItem(item) != -1) return LibraryButton::NONE;
+    const int page = item / LIBRARY_PER_PAGE, slot = item % LIBRARY_PER_PAGE;
+    const int onPage = min(booksPerPage(), static_cast<int>(_books.size()) - page * booksPerPage());
+    const uint8_t mask = shelfActionMask();
+    // Settings first when both are there.
+    if (slot == onPage && (mask & ACTION_SETTINGS)) return LibraryButton::SETTINGS;
+    return LibraryButton::UPDATE;
 }
 
 void AppReader::pressLibraryButton(LibraryButton action) {
@@ -978,7 +986,7 @@ void AppReader::handleTouch(uint16_t x, uint16_t y) {
     const int book = bookOfItem(item);
     if (book == -2) return;
     _selectedBookIndex = item;
-    if (book < 0) { pressLibraryButton(libraryButton()); return; }
+    if (book < 0) { pressLibraryButton(actionOfItem(item)); return; }
     SoundMgr::getInstance().beep();
     openBook(_books[book].path);
 }
@@ -995,13 +1003,13 @@ int AppReader::bookOfItem(int item) const {
     const int first = page * booksPerPage();
     const int onPage = min(booksPerPage(), static_cast<int>(_books.size()) - first);
     if (slot < onPage) return first + slot;
-    return shelfAction() && slot == onPage ? -1 : -2;
+    return slot - onPage < shelfActions() ? -1 : -2;
 }
 
 int AppReader::lastItem() const {
     const int page = libraryPages() - 1;
     const int onPage = max(0, min(booksPerPage(), static_cast<int>(_books.size()) - page * booksPerPage()));
-    const int count = onPage + (shelfAction() ? 1 : 0);
+    const int count = onPage + shelfActions();
     return count ? page * LIBRARY_PER_PAGE + count - 1 : -1;
 }
 
@@ -1492,7 +1500,6 @@ void AppReader::drawLibrary() {
                       _libraryLoadingShown ? "shown" : "skipped");
     }
 
-    const LibraryButton button = libraryButton();
     if (_shelfTitleRevision != ShelfName::revision()) {
         _shelfTitleRevision = ShelfName::revision();
         _shelfTitle = ShelfName::title();
@@ -1553,7 +1560,7 @@ void AppReader::drawLibrary() {
     (void)afterLoadingScreen;
     _libraryFooterOnly = false;
     _libraryHeaderOnly = false;
-    _drawnButton = button;
+    _drawnActions = shelfActionMask();
     _shownBattery = BatteryMgr::getInstance().getStatus().percentage;
 
     display.firstPage();
@@ -1582,7 +1589,7 @@ void AppReader::drawLibrary() {
             ShelfArt::drawPlank(display, shelf.plankX(), shelf.plankY(row), shelf.plankW(), shelf.unit);
 
         if (_books.empty()) {
-            const int y = shelf.plankY(shelfAction() ? 1 : 0) - 70;
+            const int y = shelf.plankY(shelfActions() ? 1 : 0) - 70;
             const char* empty = "Your bookcase is empty";
             drawTextWithFont(display, empty, (screenW - textWidthForFont(display, empty, &FreeSansBold12pt7b)) / 2, y,
                              &FreeSansBold12pt7b, GxEPD_BLACK);
@@ -1620,6 +1627,7 @@ void AppReader::drawLibrary() {
             if (index == -2) continue;
             if (index < 0) {
                 // Settings or Update: a book of its own, after the page's books.
+                const LibraryButton button = actionOfItem(item);
                 const String caption = button == LibraryButton::SETTINGS ? String("Settings") :
                                        "Update " + HomeServices::getInstance().updateVersion();
                 ShelfArt::drawBookBehind(display, box.x, box.y, box.w, box.h, shelf.unit);
@@ -1839,10 +1847,10 @@ void AppReader::update() {
     syncHome();
     if (_homeShown) {
         // Wi-Fi and update notices in the footer; a new update adds the
-        // Book32's Update book.
+        // Update book.
         if (HomeServices::getInstance().poll()) {
             // A new Update book moves every book along: repaint them all.
-            if (libraryButton() == _drawnButton) _libraryFooterOnly = true;
+            if (shelfActionMask() == _drawnActions) _libraryFooterOnly = true;
             _needsRedraw = true;
         }
         if (millis() - _lastBatteryPoll >= 30000) {

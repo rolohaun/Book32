@@ -30,11 +30,11 @@
 #include "../Apps/AppReader/AppReader.h"
 #include "../Apps/AppKlipper/AppKlipper.h"
 #include "../Apps/AppTodo/AppTodo.h"
+#include <esp_heap_caps.h>
+#include <mbedtls/platform.h>
 #if defined(BOARD_METALIO_EINK4_PLUS)
 #include "../Apps/AppMusic/AppMusic.h"
-#include <esp_heap_caps.h>
 #include <esp_timer.h>
-#include <mbedtls/platform.h>
 #endif
 #if BOOK32_HAS_TOUCH
 #include "../Apps/AppWifi/AppWifi.h"
@@ -143,20 +143,18 @@ static void networkStartupTask(void* parameter) {
     vTaskDelete(nullptr);
 }
 
-#if defined(BOARD_METALIO_EINK4_PLUS)
-// TLS memory in PSRAM. The core is built to keep it in internal RAM, where a
-// connection needs two 17 KB pieces at once: after a game or a song the main
-// heap has none that size, so every update check failed until a restart.
+// TLS memory in PSRAM, on every board. The cores are built to keep it in
+// internal RAM, where a connection needs two 17 KB pieces at once. The
+// Metalio has none that size after a game or a song, and the Sticky only just:
+// update checks and downloads then failed ("SSL - Memory allocation failed")
+// until a restart, or at random.
 static void* tlsCalloc(size_t count, size_t size) {
     void* p = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     return p ? p : heap_caps_calloc(count, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
-#endif
 
 void setup() {
-#if defined(BOARD_METALIO_EINK4_PLUS)
     mbedtls_platform_set_calloc_free(tlsCalloc, heap_caps_free);
-#endif
 #if !BOOK32_HAS_TOUCH
     // Book32 holds its battery-divider switch and display control pins
     // through deep sleep. Release them, and if the button woke us, wait for

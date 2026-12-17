@@ -25,15 +25,25 @@ from the device's web page under Settings > Software update.
 - **Book32: Update restarted the device and installed nothing.** Selecting
   Update on the Book32 itself crashed as the download began. It now runs the
   same way as the web page's update.
+- **An update could fail with "SSL - Memory allocation failed"** and restart
+  the device with nothing installed, on the Sticky in particular. The secure
+  connection needed two large pieces of internal memory that were not always
+  free. On every board it now uses PSRAM (1.5.3 did this for the Metalio's
+  update check).
 - **Faster downloads.** The device keeps its processor at full speed during
   an update: the firmware download takes about 40 seconds instead of a minute.
 
-## Getting 1.5.4 onto a Book32
+## Getting 1.5.4 onto a device
 
-The crash is in the firmware that does the updating, so a Book32 on 1.5.3 or
-older cannot install this from its own Update tile. Update it once from its
-web page (Settings > Software update) or with the browser flasher. From 1.5.4
-on, the tile works.
+Both fixes are in the firmware that does the updating, so they help from
+1.5.4 on:
+
+- **Book32 on 1.5.3 or older:** its own Update tile still crashes. Update it
+  once from its web page (Settings > Software update) or with the browser
+  flasher.
+- **Sticky, LILYGO or Metalio on 1.5.3 or older:** update from the web page.
+  If the device restarts and still shows the old version, try again, or use
+  the browser flasher.
 
 ## All four devices
 

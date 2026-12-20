@@ -194,6 +194,9 @@ h3 { margin: 0; font-size: 20px; line-height: 1.3; }
 /* The Metalio has a fourth app (Music): two rows of two. */
 @media (min-width: 701px) { .app-grid:has(.app-card[data-app="music"]:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .app-card { display: block; padding: 17px 44px 17px 18px; }
+/* Shown only while the Inkade box is ticked (and Inkade is offered for the chosen board). */
+.inkade-warning { display: none; margin: 14px 0 0; padding: 14px 16px; border: 1px solid rgba(255, 107, 115, .45); border-radius: 9px; background: var(--red-soft); color: var(--red); font-size: 14px; }
+.flow-step:has(.app-card[data-app="inkade"]:not([hidden]) input:checked) .inkade-warning { display: block; }
 .app-card input { position: absolute; opacity: 0; pointer-events: none; }
 .app-card:has(input:checked) { border: 2px solid var(--green); padding: 16px 43px 16px 17px; background: linear-gradient(145deg, var(--green-soft), var(--surface) 70%); }
 .app-card:has(input:checked) .card-check { display: grid; }

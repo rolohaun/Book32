@@ -30,6 +30,17 @@ constexpr uint8_t FULL_PASSES = 7;
 #else
 constexpr uint8_t FULL_PASSES = 5;
 #endif
+#if defined(BOARD_METALIO_EINK4_PLUS)
+// One black-to-white cycle before the image, like the vendor's single GC16
+// pass. CLEAR_SLOW cycles twice and showed as two flashes on every full refresh.
+constexpr int FULL_CLEAR = CLEAR_FAST;
+// Screen changes (a new page, a menu) refresh without a flash; a real full
+// refresh comes once this many refreshes have built up, as the vendor's
+// default "full refresh interval" of 15.
+constexpr uint16_t PARTIALS_PER_FULL = 15;
+#else
+constexpr int FULL_CLEAR = CLEAR_SLOW;
+#endif
 constexpr int NATIVE_PITCH_1BPP = LilygoLayout::PANEL_W / 8;
 constexpr size_t NATIVE_BYTES_1BPP = size_t(NATIVE_PITCH_1BPP) * LilygoLayout::PANEL_H;
 #if defined(BOARD_METALIO_EINK4_PLUS)
@@ -143,7 +154,24 @@ void LilygoDisplay::refresh(bool partial) {
     stopVideo();
     if (!_ready) return;
     copyCanvas(getBuffer());
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    bool driveAll = false;
+    if (!partial && !_fullDue && _partialsSinceFull < PARTIALS_PER_FULL) {
+        // A screen change inside the budget: no flash. Every pixel is driven
+        // (the inverse reference below), so the old screen leaves no ghost.
+        partial = true;
+        driveAll = true;
+    }
+    if (partial) {
+        ++_partialsSinceFull;
+    } else {
+        _partialsSinceFull = 0;
+        _fullDue = false;
+    }
+    if ((_forceFull || driveAll) && partial) {
+#else
     if (_forceFull && partial) {
+#endif
         // The reference is a 4-bit (grayscale) image. Instead of a flashing
         // full refresh, the inverse of the new frame becomes the reference,
         // so this partial drives every pixel and clears the grays.
@@ -152,9 +180,17 @@ void LilygoDisplay::refresh(bool partial) {
         for (size_t i = 0; i < NATIVE_BYTES_1BPP; ++i) reference[i] = ~reference[i];
     }
     _forceFull = false;
+    const uint32_t started = millis();
     int result = partial ? _panel.partialUpdate(_gaming)
-                         : _panel.fullUpdate(CLEAR_SLOW, false);
+                         : _panel.fullUpdate(FULL_CLEAR, false);
     checkResult(result);
+    if (!partial) Serial.printf("LilygoDisplay: full refresh %lu ms\n", (unsigned long)(millis() - started));
+}
+
+void LilygoDisplay::forceNextFull() {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    _fullDue = true;
+#endif
 }
 
 namespace {
@@ -225,8 +261,12 @@ bool LilygoDisplay::drawGrayCover(uint8_t* gray, int x, int y, int w, int h) {
     const uint32_t started = millis();
     {
         FullClock clock;
-        checkResult(_panel.fullUpdate(CLEAR_SLOW, false));
+        checkResult(_panel.fullUpdate(FULL_CLEAR, false));
     }
+#if defined(BOARD_METALIO_EINK4_PLUS)
+    _partialsSinceFull = 0;  // as good as a full refresh
+    _fullDue = false;
+#endif
     _panel.setMode(BB_MODE_1BPP);
     // The previous-image buffer shares memory with the 4-bit frame.
     _forceFull = true;
@@ -280,6 +320,7 @@ void LilygoDisplay::checkResult(int result) {
 
 void LilygoDisplay::clearScreen(uint8_t value) {
     if (getBuffer()) memset(getBuffer(), value, LilygoLayout::PITCH * LilygoLayout::CANVAS_H);
+    forceNextFull();
     refresh(false);
 }
 
@@ -318,6 +359,9 @@ void LilygoDisplay::setGameMode(bool active, bool countAsPlay) {
     // settled does (as entering the eReader showed). maintain() does it.
     // Play adds up across pause/resume, so a short resume doesn't drop the
     // clean a long session before it needs.
+    // A game's scans leave the panel unlike its reference image: the first
+    // refresh after one is a real full refresh, not a flash-free one.
+    if (!active && _videoMs) _fullDue = true;
     _playMs += _videoMs;
     _videoMs = 0;
     if (active) {
@@ -342,6 +386,7 @@ void LilygoDisplay::maintain(uint32_t lastActivityMs) {
     else _settleLateAt = 0;
     if (!_settleCleanAt && !_settleLateAt) _playMs = 0;
     const uint32_t started = millis();
+    forceNextFull();
     refresh(false);
     Serial.printf("LilygoDisplay: %s settle refresh after the game, %lu ms\n", early ? "first" : "second",
                   (unsigned long)(millis() - started));
@@ -422,12 +467,8 @@ bool LilygoDisplay::refreshGame(bool clean, bool smooth) {
     // shows frames as partial updates of the game window (smooth = false).
     if (smooth && (!INKADE_VIDEO_SCAN || !_videoAvailable)) return false;
     const uint8_t rotation = getRotation();
-    // Portrait (1, 3), or landscape (0, 2) for gamepad play on the Metalio.
-#if defined(BOARD_METALIO_EINK4_PLUS)
+    // Portrait (1, 3), or landscape (0, 2) for gamepad play.
     if (rotation > 3) return false;
-#else
-    if (rotation != 1 && rotation != 3) return false;
-#endif
     const bool landscape = GameViewport::landscape(rotation);
     const int rowRepeat = _nesGame ? 2 : 3;
     BB_RECT rect = {(_nesGame ? NesViewport::nativeX(rotation) : GameViewport::nativeX(rotation)) + LilygoLayout::INSET,
@@ -538,7 +579,7 @@ bool LilygoDisplay::refreshStream(const uint8_t* packed, bool clean) {
             checkResult(_panel.partialUpdate(true, rect.y, rect.y + rect.h - 1));
             return _ready;
         }
-        checkResult(_panel.fullUpdate(CLEAR_SLOW, true, &rect));
+        checkResult(_panel.fullUpdate(FULL_CLEAR, true, &rect));
         if (!_ready) return false;
         _videoReset = true;
     }

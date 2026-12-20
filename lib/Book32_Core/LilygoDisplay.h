@@ -21,6 +21,10 @@ public:
     // While held, drawing ends without a refresh (the page flip shows it instead).
     void holdRefresh(bool hold) { _holdRefresh = hold; }
     void refresh(bool partial = false);
+    // Metalio: a full refresh (partial = false) normally shows without a flash
+    // until enough refreshes have built up; this makes the next one a real,
+    // flashing full refresh (the reader's every-N-pages clean, after a game).
+    void forceNextFull();
     // Clears the drawing, and with it the list of buttons on it (TouchFeedback.h).
     void fillScreen(uint16_t color);
     // Touch feedback: whether a quick black-and-white partial refresh can be
@@ -113,6 +117,8 @@ private:
     bool _videoAvailable = false;
     bool _nesGame = false;
     bool _forceFull = false;  // the panel buffers hold a 4-bit image
+    bool _fullDue = false;    // the next refresh(false) flashes (forceNextFull)
+    uint16_t _partialsSinceFull = 0;
     // Game video time since the last deep clean (ms): long scanning leaves
     // charge in the panel that a normal full refresh doesn't clear.
     uint32_t _videoMs = 0, _videoStartedAt = 0;

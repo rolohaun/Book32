@@ -192,8 +192,13 @@ void StickyDisplay::gameUpdate() {
 
 // Sets the RAM window and address to the game window's first write row.
 void StickyDisplay::gameWindow() {
-    const int x0 = GameViewport::nativeX(_gameRotation), x1 = x0 + GameViewport::H - 1;
-    const int y0 = GameViewport::nativeY0(_gameRotation), y1 = y0 + GameViewport::WINDOW_ROWS - 1;
+    // Landscape: RAM row 479 - canvas row, so the window's RAM rows are
+    // PANEL_H - LY - H .. PANEL_H - LY - 1, which centering makes LY .. LY + H - 1.
+    const bool landscape = GameViewport::landscape(_gameRotation);
+    const int x0 = landscape ? GameViewport::LX : GameViewport::nativeX(_gameRotation);
+    const int x1 = x0 + (landscape ? GameViewport::W : GameViewport::H) - 1;
+    const int y0 = landscape ? GameViewport::LY : GameViewport::nativeY0(_gameRotation);
+    const int y1 = y0 + (landscape ? GameViewport::LANDSCAPE_ROWS : GameViewport::WINDOW_ROWS) - 1;
     const uint8_t xRange[4] = {uint8_t(x0), uint8_t(x0 >> 8), uint8_t(x1), uint8_t(x1 >> 8)};
     const uint8_t yRange[4] = {uint8_t(y1), uint8_t(y1 >> 8), uint8_t(y0), uint8_t(y0 >> 8)};
     const uint8_t xStart[2] = {uint8_t(x0), uint8_t(x0 >> 8)};
@@ -256,7 +261,10 @@ void StickyDisplay::setGameMode(bool active) {
     if (active == _gaming) return;
     if (active) {
         TouchFeedback::clear();  // a game's picture has none of the page's buttons
-        _gameRotation = getRotation() == 1 ? 1 : 3;
+        // Portrait (1, 3), or landscape (0, 2) when Inkade turns a game for
+        // a gamepad.
+        _gameRotation = getRotation() & 3;
+        _video.setLandscape(GameViewport::landscape(_gameRotation));
         _gaming = _video.start(this);
     } else {
         _video.stop();

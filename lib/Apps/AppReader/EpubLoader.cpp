@@ -7,6 +7,12 @@
 #include <errno.h>
 #include <algorithm>
 #include <esp_heap_caps.h>
+#include <esp_idf_version.h>
+#if ESP_IDF_VERSION_MAJOR >= 5
+#include <esp_memory_utils.h>
+#else
+#include <soc/soc_memory_types.h>
+#endif
 #include <new>
 
 #ifndef ZIP_SUCCESS
@@ -688,9 +694,48 @@ void *myOpen(const char *filename, int32_t *size) {
 }
 
 void myClose(void *p) { if (zipFd >= 0) { close(zipFd); zipFd = -1; } }
+
+namespace {
+// The zip's buffers are in PSRAM, which the SD card's DMA can't reach: for
+// each such read the SD driver allocates a bounce buffer in internal DMA RAM.
+// With a book laid out that RAM can be down to ~1 KB, the allocation fails
+// ("sdmmc_cmd: allocate_dma_buf: not enough mem") and images on the page show
+// as a crossed box. So reads go through this buffer, reserved once, in whole
+// sectors at sector-aligned offsets, so the driver never needs one.
+constexpr size_t SD_SECTOR = 512, SD_BOUNCE_BYTES = 4096;
+uint8_t* sdBounce = nullptr;
+
+void reserveSdBounce() {
+#if defined(BOARD_METALIO_EINK4_PLUS)  // measured there; other boards read as before
+    if (!sdBounce)
+        sdBounce = static_cast<uint8_t*>(
+            heap_caps_aligned_alloc(64, SD_BOUNCE_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+#endif
+}
+}  // namespace
+
 int32_t myRead(void *p, uint8_t *buffer, int32_t length) {
     if (zipFd < 0 || !buffer || length <= 0) return -1;
-    return (int32_t)read(zipFd, buffer, length);
+    if (!sdBounce || esp_ptr_dma_capable(buffer)) return (int32_t)read(zipFd, buffer, length);
+    off_t pos = lseek(zipFd, 0, SEEK_CUR);
+    if (pos < 0) return -1;
+    int32_t total = 0;
+    while (total < length) {
+        const off_t start = pos & ~off_t(SD_SECTOR - 1);
+        const size_t skip = size_t(pos - start);
+        const size_t chunk = min(size_t(length - total), SD_BOUNCE_BYTES - skip);
+        const size_t span = (skip + chunk + SD_SECTOR - 1) & ~(SD_SECTOR - 1);  // <= SD_BOUNCE_BYTES
+        if (lseek(zipFd, start, SEEK_SET) < 0) break;
+        const ssize_t got = read(zipFd, sdBounce, span);
+        if (got <= ssize_t(skip)) break;  // end of file or an error
+        const size_t used = min(chunk, size_t(got) - skip);
+        memcpy(buffer + total, sdBounce + skip, used);
+        total += int32_t(used);
+        pos += off_t(used);
+        if (used < chunk) break;
+    }
+    lseek(zipFd, pos, SEEK_SET);  // where a plain read would have left it
+    return total > 0 ? total : -1;
 }
 int32_t mySeek(void *p, int32_t position, int iType) {
     if (zipFd < 0) return -1;
@@ -698,6 +743,7 @@ int32_t mySeek(void *p, int32_t position, int iType) {
 }
 
 EpubLoader::EpubLoader() {
+    reserveSdBounce();
     void* storage = ps_malloc(sizeof(UNZIP));
     if (!storage) storage = malloc(sizeof(UNZIP));
     zip = storage ? new (storage) UNZIP() : nullptr;

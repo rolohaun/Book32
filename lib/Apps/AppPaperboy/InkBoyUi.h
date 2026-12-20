@@ -129,9 +129,9 @@ inline void smallButton(Adafruit_GFX& d,int cx,const char* text,int offset=0) {
     }
     slantedText(d,text,cx+SMALL_LABEL_DX,cy+SMALL_LABEL_DY);
 }
-#if defined(BOARD_METALIO_EINK4_PLUS)
-// Landscape (1200 x 668, for a gamepad): the game centered in its bezel, the
-// title on the left, how to pause on the right.
+// Landscape (for a gamepad; Metalio 1200 x 668, LILYGO 944 x 524, Sticky
+// 800 x 480): the game centered in its bezel, the title on the left, how to
+// pause on the right.
 inline void drawLandscape(Adafruit_GFX& d,InkSystem system,const char* systemName) {
     const bool nes=system==INK_SYSTEM_NES;
     const int gx=nes ? NesViewport::LX : GameViewport::LX, gy=nes ? NesViewport::LY : GameViewport::LY;
@@ -143,18 +143,23 @@ inline void drawLandscape(Adafruit_GFX& d,InkSystem system,const char* systemNam
         d.drawPixel(x,y,gray(x,y,12));
     }
     d.drawRect(gx-1,gy-1,gw+2,gh+2,BLACK);
-    const int left=bx/2, right=(bx+bw+d.width())/2;
-    centeredText(d,"Inkade",left,290,&FreeSansBoldOblique18pt7b);
-    centeredText(d,systemName,left,345,nullptr,2);
-    centeredText(d,"Home on the",right,250,&FreeSansBold12pt7b);
-    centeredText(d,"gamepad pauses",right,282,&FreeSansBold12pt7b);
-    centeredText(d,"Or tap outside",right,350,nullptr,2);
-    centeredText(d,"the game",right,374,nullptr,2);
-    centeredText(d,"Tap the game to",right,430,nullptr,2);
-    centeredText(d,"clean the screen",right,454,nullptr,2);
+    // Text around the middle of the screen (the Metalio's 334).
+    const int left=bx/2, right=(bx+bw+d.width())/2, mid=d.height()/2;
+    centeredText(d,"Inkade",left,mid-44,&FreeSansBoldOblique18pt7b);
+    centeredText(d,systemName,left,mid+11,nullptr,2);
+    // Beside the Sticky's and LILYGO's game (about 200 px) the bold font is
+    // too wide: the plain one there.
+    const bool narrow=d.width()-(bx+bw)<260;
+    centeredText(d,"Home on the",right,mid-84,narrow ? nullptr : &FreeSansBold12pt7b,narrow ? 2 : 1);
+    centeredText(d,"gamepad pauses",right,narrow ? mid-60 : mid-52,narrow ? nullptr : &FreeSansBold12pt7b,narrow ? 2 : 1);
+    centeredText(d,"Or tap outside",right,mid+16,nullptr,2);
+    centeredText(d,"the game",right,mid+40,nullptr,2);
+#if !INKADE_INKBOY_VIDEO  // the Sticky's drive needs no cleaning
+    centeredText(d,"Tap the game",right,mid+96,nullptr,2);
+    centeredText(d,"to clean it",right,mid+120,nullptr,2);
+#endif
     d.setFont(nullptr); d.setTextSize(1); d.setTextWrap(true);
 }
-#endif
 inline void draw(Adafruit_GFX& d,InkSystem system=INK_SYSTEM_GB) {
     using namespace GameViewport;
     const bool nes=system==INK_SYSTEM_NES;

@@ -19,12 +19,21 @@ constexpr int WINDOW_ROWS = W, ROW_BYTES = H / 8;
 constexpr int PACKED_BYTES = WINDOW_ROWS * ROW_BYTES;
 // Native window origin for the two portrait rotations (Adafruit GFX mapping:
 // rotation 3 -> native (y, 479 - x); rotation 1 -> native (799 - y, x)).
-constexpr bool landscape(uint8_t rotation) { return rotation == 0 || rotation == 2; }  // never here
+constexpr bool landscape(uint8_t rotation) { return rotation == 0 || rotation == 2; }
 constexpr int nativeX(uint8_t rotation) { return rotation == 3 ? Y : PANEL_W - Y - H; }
 constexpr int nativeY0(uint8_t rotation) { return rotation == 3 ? PANEL_H - X - W : X; }
 static_assert(X + W <= 480 && Y + H <= 800, "portrait layout");
 static_assert((nativeX(1) & 7) == 0 && (nativeX(3) & 7) == 0 && (H & 7) == 0,
               "native window must be byte aligned");
+// Landscape (rotation 0 or 2, for a gamepad): the 320x288 window centered on
+// the 800x480 panel, LANDSCAPE_ROWS write rows of LANDSCAPE_ROW_BYTES, the
+// same bytes as portrait. Rotation 0 draws native (x, y); rotation 2 native
+// (799 - x, 479 - y); both cover the same native rectangle. Write row r is
+// canvas row LY + r (RAM row 479 - canvas row, Y decrementing).
+constexpr int LX = (PANEL_W - W) / 2, LY = (PANEL_H - H) / 2;
+constexpr int LANDSCAPE_ROWS = H, LANDSCAPE_ROW_BYTES = W / 8;
+static_assert((LX & 7) == 0 && LANDSCAPE_ROWS * LANDSCAPE_ROW_BYTES == PACKED_BYTES, "landscape window");
+static_assert(PANEL_W - LX - W == LX && PANEL_H - LY - H == LY, "landscape window centered");
 
 // White bits for one source pixel's two native columns (dy = 0, 1) at the
 // given portrait column parity dx. Coverage: 0/4, 1/4, 3/4, 4/4 black.
@@ -35,8 +44,27 @@ constexpr bool blackCell(uint8_t shade, int dx, int dy) {
 static_assert(!blackCell(0,0,0) && blackCell(1,0,0) && !blackCell(1,1,1) &&
               blackCell(2,1,1) && !blackCell(2,0,1) && blackCell(3,1,1), "four gray levels");
 
+// Landscape: write row r is window row r (rotation 0) or 287 - r (rotation 2);
+// its bits walk the window's columns, forwards or backwards.
+inline void packLandscape(uint8_t* packed, const uint8_t* shades, uint8_t rotation) {
+    for (int row = 0; row < LANDSCAPE_ROWS; ++row) {
+        const int wy = rotation == 0 ? row : H - 1 - row;
+        const uint8_t* line = shades + (wy >> 1) * SOURCE_W;
+        uint8_t* out = packed + row * LANDSCAPE_ROW_BYTES;
+        for (int byte = 0; byte < LANDSCAPE_ROW_BYTES; ++byte) {
+            uint8_t bits = 0;
+            for (int i = 0; i < 8; ++i) {
+                const int c = byte * 8 + i, wx = rotation == 0 ? c : W - 1 - c;
+                bits = uint8_t(bits << 1) | (blackCell(line[wx >> 1] & 3, wx & 1, wy & 1) ? 0 : 1);
+            }
+            out[byte] = bits;
+        }
+    }
+}
+
 inline void pack(uint8_t* packed, const uint8_t* shades, uint8_t rotation) {
-    if (!packed || !shades || (rotation != 1 && rotation != 3)) return;
+    if (!packed || !shades || rotation > 3) return;
+    if (landscape(rotation)) { packLandscape(packed, shades, rotation); return; }
     // pairs[dx][shade]: two white bits for the cell's dy = 0 then dy = 1.
     uint8_t pairs[2][4];
     for (int dx = 0; dx < 2; ++dx)

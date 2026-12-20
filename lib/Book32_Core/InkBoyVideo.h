@@ -30,6 +30,9 @@ public:
     bool active() const { return _panel != nullptr; }
     // Borrowed frame: dithered, packDithered output; grayscale, packSource.
     void setFrame(const uint8_t* frame) { _image = frame; }
+    // Frames packed for a landscape window (InkBoyDrive::landscape), from the
+    // next scan; set before start().
+    void setLandscape(bool landscape) { _landscape = landscape; }
     // One update (fast_display_update).
     bool refresh();
     // Nonzero while drive remains: pixels, or 1 for the HOLD ending.
@@ -54,6 +57,7 @@ private:
     uint16_t* _grayPixels = nullptr;
     InkBoyDrive::GrayHistory* _grayHistory = nullptr;
     bool _holdEndPending = false;
+    bool _landscape = false;
     int64_t _lastStart = 0;
     int64_t _scanCost = 40000;
     int64_t _costs[8] = {};

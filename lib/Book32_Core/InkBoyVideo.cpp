@@ -145,14 +145,14 @@ bool InkBoyVideo::refreshGray() {
     const unsigned driven = _grayPlan->masks(_maskBlack, _maskWhite, immediate ? _followBlack : nullptr,
                                              immediate ? _followWhite : nullptr, _settings.holds);
     if (!_grayPlan->pending && !_holdEndPending) return true;
-    masksToPlanes(_maskBlack, _maskWhite, _newPlane, _oldPlane);
+    masksToPlanes(_maskBlack, _maskWhite, _newPlane, _oldPlane, _landscape);
     if (!scan()) return false;
     unsigned followDriven = 0;
     bool error = false;
     if (immediate && driven) {
         // The follow-up scan right behind the drive scan.
         for (int i = 0; i < MASK_BYTES; ++i) followDriven += __builtin_popcount(unsigned(_followBlack[i] | _followWhite[i]));
-        masksToPlanes(_followBlack, _followWhite, _newPlane, _oldPlane);
+        masksToPlanes(_followBlack, _followWhite, _newPlane, _oldPlane, _landscape);
         error = !scan();
     }
     if (!error && followDriven) _grayPlan->complete(_maskBlack, _maskWhite, _followBlack, _followWhite);

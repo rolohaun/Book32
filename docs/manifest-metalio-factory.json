@@ -1,6 +1,6 @@
 {
     "name":  "InkDeck for Metalio E-INK4 Plus",
-    "version":  "1.5.4",
+    "version":  "1.5.5",
     "new_install_prompt_erase":  true,
     "new_install_improv_wait_time":  0,
     "builds":  [
@@ -9,11 +9,11 @@
                        "parts":  [
                                      {
                                          "offset":  0,
-                                         "path":  "firmware/inkdeck-metalio-factory-v1.5.4.bin"
+                                         "path":  "firmware/inkdeck-metalio-factory-v1.5.5.bin"
                                      },
                                      {
                                          "offset":  8454144,
-                                         "path":  "firmware/inkdeck-metalio-littlefs-v1.5.4.bin"
+                                         "path":  "firmware/inkdeck-metalio-littlefs-v1.5.5.bin"
                                      }
                                  ],
                        "improv":  false

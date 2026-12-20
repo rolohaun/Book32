@@ -25,8 +25,28 @@ constexpr int WIN_W = SOURCE_W * 2, WIN_H = SOURCE_H * 2;
 inline int planX(int k, uint8_t rotation) { return rotation == 3 ? SOURCE_W - 1 - k : k; }
 inline int planY(int j, uint8_t rotation) { return rotation == 3 ? j : SOURCE_H - 1 - j; }
 
+// Landscape (rotation 0 or 2, GameViewport::packLandscape): plan order is
+// by window row instead. Write rows 2k and 2k + 1 show plan row k, a source
+// row of SOURCE_W pixels (LANDSCAPE_ROW_BYTES per write row). The plane has
+// the same size, and the drive itself works per pixel in either order.
+constexpr bool landscape(uint8_t rotation) { return rotation == 0 || rotation == 2; }
+constexpr int LANDSCAPE_ROW_BYTES = SOURCE_W * 2 / 8, LANDSCAPE_ROWS = SOURCE_H * 2;
+static_assert(LANDSCAPE_ROW_BYTES * LANDSCAPE_ROWS == PLANE_BYTES, "same plane both ways");
+
 // 160x144 Peanut-GB shades (0 white .. 3 black) -> 2-bit plan order.
 inline void packSource(uint8_t* out, const uint8_t* shades, uint8_t rotation) {
+    if (landscape(rotation)) {
+        for (int k = 0; k < SOURCE_H; ++k) {
+            const uint8_t* line = shades + (rotation == 0 ? k : SOURCE_H - 1 - k) * SOURCE_W;
+            uint8_t* o = out + k * (SOURCE_W / 4);
+            for (int i = 0; i < SOURCE_W; i += 4) {
+                uint8_t v = 0;
+                for (int n = 0; n < 4; ++n) v = (v << 2) | (line[rotation == 0 ? i + n : SOURCE_W - 1 - i - n] & 3);
+                *o++ = v;
+            }
+        }
+        return;
+    }
     for (int k = 0; k < SOURCE_W; ++k) {
         const uint8_t* column = shades + planX(k, rotation);
         uint8_t* o = out + k * (SOURCE_H / 4);
@@ -45,7 +65,35 @@ inline void packSource(uint8_t* out, const uint8_t* shades, uint8_t rotation) {
 constexpr uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 constexpr uint8_t BAYER_LEVEL[4] = {0, 5, 11, 16};  // black dots per 16, by shade
 
+// Landscape: write row r is window row wy, its column pairs source pixels.
+inline void packDitheredLandscape(uint8_t* packed, const uint8_t* shades, uint8_t rotation) {
+    const bool flipped = rotation == 2;
+    for (int row = 0; row < LANDSCAPE_ROWS; ++row) {
+        const int wy = flipped ? WIN_H - 1 - row : row;
+        const uint8_t* line = shades + (wy >> 1) * SOURCE_W;
+        // pairs[i & 1][shade]: the two bits of native columns 2i, 2i + 1
+        // (window columns wx0, wx1; flipped, they run backwards).
+        uint8_t pairs[2][4];
+        for (int parity = 0; parity < 2; ++parity) {
+            const int x0 = flipped ? (3 - 2 * parity) & 3 : 2 * parity, x1 = flipped ? (x0 + 3) & 3 : x0 + 1;
+            for (int shade = 0; shade < 4; ++shade)
+                pairs[parity][shade] = uint8_t((BAYER[wy & 3][x0] < BAYER_LEVEL[shade] ? 0 : 2) |
+                                               (BAYER[wy & 3][x1] < BAYER_LEVEL[shade] ? 0 : 1));
+        }
+        uint8_t* out = packed + row * LANDSCAPE_ROW_BYTES;
+        for (int byte = 0; byte < LANDSCAPE_ROW_BYTES; ++byte) {
+            uint8_t bits = 0;
+            for (int n = 0; n < 4; ++n) {
+                const int i = byte * 4 + n;
+                bits = uint8_t(bits << 2) | pairs[i & 1][line[flipped ? SOURCE_W - 1 - i : i] & 3];
+            }
+            out[byte] = bits;
+        }
+    }
+}
+
 inline void packDithered(uint8_t* packed, const uint8_t* shades, uint8_t rotation) {
+    if (landscape(rotation)) { packDitheredLandscape(packed, shades, rotation); return; }
     // Each source pixel covers two native columns of a write row (portrait
     // ly0, ly1); its two bits depend only on lx & 3, ly0 & 3 and the shade.
     uint8_t pairs[4][4][4];
@@ -402,22 +450,26 @@ private:
 // Masks (1 bit per source pixel, plan order) -> the controller's planes for
 // one scan. SSD1677 waveform rows by (old, new): black drive (1, 0), white
 // drive (0, 1), hold (1, 1). Each source pixel covers its 2x2 panel cell.
-inline void masksToPlanes(const uint8_t* black, const uint8_t* white, uint8_t* newPlane, uint8_t* oldPlane) {
+// Landscape plan rows are source rows (SOURCE_W pixels) instead of columns.
+inline void masksToPlanes(const uint8_t* black, const uint8_t* white, uint8_t* newPlane, uint8_t* oldPlane,
+                          bool landscape = false) {
     static const uint8_t SPREAD[16] = {0x00, 0x03, 0x0C, 0x0F, 0x30, 0x33, 0x3C, 0x3F,
                                        0xC0, 0xC3, 0xCC, 0xCF, 0xF0, 0xF3, 0xFC, 0xFF};
-    constexpr int COLUMN_MASK_BYTES = SOURCE_H / 8;  // 18
-    for (int k = 0; k < SOURCE_W; ++k) {
-        uint8_t* n0 = newPlane + 2 * k * ROW_BYTES;
-        uint8_t* o0 = oldPlane + 2 * k * ROW_BYTES;
-        for (int m = 0; m < COLUMN_MASK_BYTES; ++m) {
-            const uint8_t b = black[k * COLUMN_MASK_BYTES + m], w = white[k * COLUMN_MASK_BYTES + m];
+    const int groups = landscape ? SOURCE_H : SOURCE_W;
+    const int groupMaskBytes = (landscape ? SOURCE_W : SOURCE_H) / 8;  // 20 or 18
+    const int rowBytes = landscape ? LANDSCAPE_ROW_BYTES : ROW_BYTES;
+    for (int k = 0; k < groups; ++k) {
+        uint8_t* n0 = newPlane + 2 * k * rowBytes;
+        uint8_t* o0 = oldPlane + 2 * k * rowBytes;
+        for (int m = 0; m < groupMaskBytes; ++m) {
+            const uint8_t b = black[k * groupMaskBytes + m], w = white[k * groupMaskBytes + m];
             n0[2 * m] = uint8_t(~SPREAD[b >> 4]);
             n0[2 * m + 1] = uint8_t(~SPREAD[b & 15]);
             o0[2 * m] = uint8_t(~SPREAD[w >> 4]);
             o0[2 * m + 1] = uint8_t(~SPREAD[w & 15]);
         }
-        memcpy(n0 + ROW_BYTES, n0, ROW_BYTES);
-        memcpy(o0 + ROW_BYTES, o0, ROW_BYTES);
+        memcpy(n0 + rowBytes, n0, rowBytes);
+        memcpy(o0 + rowBytes, o0, rowBytes);
     }
 }
 // Dithered masks are already in panel layout: black/white bits per panel pixel.

@@ -30,6 +30,7 @@
 #include <Fonts/FreeSans12pt7b.h>
 #include <Fonts/FreeSansBold12pt7b.h>
 #include <Fonts/FreeSansBold9pt7b.h>
+#include <esp_heap_caps.h>
 #include <map>
 #include <utility>
 
@@ -1045,6 +1046,28 @@ int AppReader::getGlobalPageNumber() {
     return page + _pageHistory.size() + 1;
 }
 
+namespace {
+// Metalio: a book's layout is thousands of small allocations, and plain
+// malloc() puts anything under 4 KB in internal RAM first. That left the
+// main internal heap (the only DMA-capable RAM) under 1 KB with a book open:
+// the page flip's PPA engine couldn't start (plain turns), SD writes failed
+// and Bluetooth scans errored. While a book is open, malloc() prefers PSRAM
+// for every size (measured as fast as internal RAM on the S31; Wi-Fi is off
+// while reading). Drivers that need internal RAM ask for it explicitly.
+void preferPsramWhileReading(bool reading) {
+#if defined(BOARD_METALIO_EINK4_PLUS)
+#ifdef CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL
+    constexpr size_t DEFAULT_LIMIT = CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL;
+#else
+    constexpr size_t DEFAULT_LIMIT = 4096;
+#endif
+    heap_caps_malloc_extmem_enable(reading ? 1 : DEFAULT_LIMIT);
+#else
+    (void)reading;
+#endif
+}
+}  // namespace
+
 bool AppReader::openBook(const String& path, bool restoreProgress) {
     // Reading keeps the radio off (at home the library had it on).
     leaveHome();
@@ -1052,6 +1075,7 @@ bool AppReader::openBook(const String& path, bool restoreProgress) {
     String fullPath = "/ebooks" + path;
     drawLoadingScreen("Opening book", "Indexing chapters...", 15, _libraryFirstDraw);
     closeBook(false);
+    preferPsramWhileReading(true);
     _currentBookPath = path;
     _currentBookFingerprint = fingerprintBook(path, _currentBookSize);
 #if BOOK32_HAS_PAGE_BOOKS
@@ -1273,6 +1297,7 @@ void AppReader::closeBook(bool markInactive) {
     _currentBookFingerprint = 0;
     _pageCache.clearMemory();
     _currentPageRenderValid = false;
+    preferPsramWhileReading(false);
 }
 
 void AppReader::loadChapter(int chapterIndex) {
@@ -1741,6 +1766,10 @@ void AppReader::drawReading() {
     // Check if we need a full refresh
     if (_readingFirstDraw || _pageTurnsSinceRefresh >= _refreshEveryNPages) {
         Serial.println("AppReader: Full Refresh Cycle");
+#if BOOK32_PARALLEL_EPD
+        // Opening a book and the reader's own every-N-pages clean always flash.
+        display.forceNextFull();
+#endif
         display.setFullWindow();
         _pageTurnsSinceRefresh = 0;
         _readingFirstDraw = false;

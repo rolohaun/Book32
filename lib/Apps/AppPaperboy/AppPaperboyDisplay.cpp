@@ -13,7 +13,7 @@ namespace {
 using namespace InkBoyDrive;
 
 // 480x800 portrait. Rows are steppers ("-  value  +") or actions.
-constexpr int LEFT = 20, WIDTH = 440, ROW_Y = 124, ROW_H = 50, ROW_STEP = 54, MAX_ROWS = 12;
+constexpr int LEFT = 20, WIDTH = 440, ROW_Y = 124, ROW_H = 46, ROW_STEP = 50, MAX_ROWS = 13;
 constexpr int MINUS_X = 280, PLUS_X = 416, BUTTON_W = 44;
 constexpr int MESSAGE_Y = 784;
 static_assert(ROW_Y + MAX_ROWS * ROW_STEP <= MESSAGE_Y, "rows fit above the message line");
@@ -21,7 +21,7 @@ static_assert(ROW_Y + MAX_ROWS * ROW_STEP <= MESSAGE_Y, "rows fit above the mess
 // Row ids. Doses, holds, routes and preset files add an index to their base.
 enum : int {
     R_MODE, R_SHOW_FPS, R_PRESET, R_BLACK, R_WHITE, R_RETARGET, R_SCANS, R_PAIR, R_HISTORY,
-    R_DOSES, R_HOLDS, R_ROUTES, R_TEST, R_RESET,
+    R_DOSES, R_HOLDS, R_ROUTES, R_TEST, R_RESET, R_SCREEN,
     R_DOSE = 100,          // + transition index 0..11
     R_HOLD = 150,          // + transition index 0..11
     R_RETURN = 200,        // + route
@@ -34,6 +34,8 @@ constexpr const char* SHADE_NAMES[4] = {"Black", "Dark", "Light", "White"};
 constexpr const char* HISTORY_LABELS[4] = {"Off", "Returns", "Reversals", "Both"};
 constexpr const char* ROUTE_LABELS[ROUTES] = {"L>K>L", "D>K>D", "D>W>D", "L>W>L", "D>L>D", "L>D>L"};
 constexpr unsigned MAX_PRESET_ROWS = 9;
+// The Screen row (how games are shown; the menus stay portrait).
+constexpr const char* SCREEN_NAMES[3] = {"Portrait", "Landscape", "Landscape, flipped"};
 
 // Transition `t` (0..11) as (from, to), grouped by starting shade.
 void transition(int t, int& from, int& to) {
@@ -117,7 +119,7 @@ std::vector<int> AppPaperboy::settingsRows() const {
     const bool gray = _display.video.mode == MODE_GRAYSCALE;
     switch (_settingsPage) {
     case PAGE_MAIN:
-        rows = {R_MODE, R_SHOW_FPS, R_PRESET};
+        rows = {R_SCREEN, R_MODE, R_SHOW_FPS, R_PRESET};
         if (gray) rows.insert(rows.end(), {R_RETARGET, R_SCANS, R_PAIR, R_HISTORY, R_DOSES, R_HOLDS, R_ROUTES});
         else rows.insert(rows.end(), {R_BLACK, R_WHITE});
         rows.insert(rows.end(), {R_TEST, R_RESET});
@@ -143,13 +145,14 @@ std::vector<int> AppPaperboy::settingsRows() const {
 }
 
 bool AppPaperboy::rowIsAction(int id) const {
-    return id == R_PRESET || id == R_DOSES || id == R_HOLDS || id == R_ROUTES || id == R_TEST || id == R_RESET ||
+    return id == R_SCREEN || id == R_PRESET || id == R_DOSES || id == R_HOLDS || id == R_ROUTES || id == R_TEST || id == R_RESET ||
            id >= R_PRESET_DEFAULT;
 }
 
 String AppPaperboy::rowLabel(int id) const {
     const uint8_t mode = _display.video.mode;
     switch (id) {
+    case R_SCREEN: return String("Screen: ") + SCREEN_NAMES[_orientation % 3];
     case R_MODE: return "Mode";
     case R_SHOW_FPS: return "Show FPS";
     case R_PRESET: return "Preset: " + _display.preset[mode] + (_display.modified[mode] ? "*" : "");
@@ -209,6 +212,13 @@ void AppPaperboy::changeRow(int id, int delta) {
     Settings& v = _display.video;
     const uint8_t mode = v.mode;
     switch (id) {
+    case R_SCREEN:
+        // From the next game; landscape is for playing with a gamepad.
+        _orientation = (_orientation + 1) % 3;
+        saveOrientation();
+        _settingsMessage = _orientation ? "Landscape: play with a gamepad" : "";
+        _redraw = true;
+        return;
     case R_MODE:
         v.mode = v.mode == MODE_GRAYSCALE ? MODE_DITHERED : MODE_GRAYSCALE;
         settingsChanged(false);
@@ -334,17 +344,17 @@ void AppPaperboy::paintSettings() {
         if (rowIsAction(id)) {
             d.drawRoundRect(LEFT, y, WIDTH, ROW_H, 8, GxEPD_BLACK);
             TouchFeedback::add(LEFT, y, WIDTH, ROW_H, 8);
-            text(d, rowLabel(id), LEFT + 14, y + 17);
-            text(d, ">", LEFT + WIDTH - 26, y + 17);
+            text(d, rowLabel(id), LEFT + 14, y + (ROW_H - 16) / 2);
+            text(d, ">", LEFT + WIDTH - 26, y + (ROW_H - 16) / 2);
         } else {
-            text(d, rowLabel(id), LEFT, y + 17);
+            text(d, rowLabel(id), LEFT, y + (ROW_H - 16) / 2);
             d.drawRoundRect(MINUS_X, y + 2, BUTTON_W, ROW_H - 4, 8, GxEPD_BLACK);
             d.drawRoundRect(PLUS_X, y + 2, BUTTON_W, ROW_H - 4, 8, GxEPD_BLACK);
             TouchFeedback::add(MINUS_X, y + 2, BUTTON_W, ROW_H - 4, 8);
             TouchFeedback::add(PLUS_X, y + 2, BUTTON_W, ROW_H - 4, 8);
-            centered(d, "-", MINUS_X, BUTTON_W, y + 15, 3);
-            centered(d, "+", PLUS_X, BUTTON_W, y + 15, 3);
-            centered(d, rowValue(id), MINUS_X + BUTTON_W, PLUS_X - MINUS_X - BUTTON_W, y + 17);
+            centered(d, "-", MINUS_X, BUTTON_W, y + (ROW_H - 24) / 2, 3);
+            centered(d, "+", PLUS_X, BUTTON_W, y + (ROW_H - 24) / 2, 3);
+            centered(d, rowValue(id), MINUS_X + BUTTON_W, PLUS_X - MINUS_X - BUTTON_W, y + (ROW_H - 16) / 2);
         }
     }
     if (!_settingsMessage.isEmpty()) centered(d, _settingsMessage, LEFT, WIDTH, MESSAGE_Y, 1);

@@ -477,6 +477,9 @@ void AppReader::drawPageBook(bool preview) {
     bool full = false;
     if (!preview && (_readingFirstDraw || _pageTurnsSinceRefresh >= _refreshEveryNPages)) {
         full = true;
+#if BOOK32_PARALLEL_EPD
+        display.forceNextFull();  // opening a book, the reader's every-N-pages clean
+#endif
         _readingFirstDraw = false;
         _pageTurnsSinceRefresh = 0;
     } else if (!preview) {

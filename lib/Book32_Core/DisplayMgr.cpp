@@ -140,6 +140,15 @@ bool DisplayMgr::mapNativeTouchToScreen(uint16_t nativeX, uint16_t nativeY,
     // Native panel coordinates are 800x480. These transformations mirror
     // Adafruit_GFX's rotation mapping into Book32's 480x800 portrait space.
     if (nativeX >= PANEL_WIDTH || nativeY >= PANEL_HEIGHT) return false;
+#if defined(BOARD_SEEED_STICKY)
+    // Inkade turns the drawing to landscape (0, 2) while a game plays.
+    const int drawing = display.getRotation();
+    if (drawing == 0 || drawing == 2) {
+        screenX = drawing == 0 ? nativeX : PANEL_WIDTH - 1 - nativeX;
+        screenY = drawing == 0 ? nativeY : PANEL_HEIGHT - 1 - nativeY;
+        return true;
+    }
+#endif
     if (_rotation == 1) {
         screenX = nativeY;
         screenY = PANEL_WIDTH - 1 - nativeX;
@@ -246,6 +255,10 @@ void DisplayMgr::finishBootScreen() {
     if (_bootAnimation) BootAnimation::finish();
     _bootAnimation = false;
     _bootAnimationDone = true;
+#if BOOK32_PARALLEL_EPD
+    // The first screen after boot (menu or resumed book) is a real full refresh.
+    display.forceNextFull();
+#endif
 #if BOOK32_ASYNC_BOOT_SCREEN
     waitForBootScreenIdle();
     _bootFinished = true;

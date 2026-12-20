@@ -92,13 +92,14 @@ int main() {
     std::vector<uint8_t> shades(PIXELS), source(SOURCE_BYTES), packed(GameViewport::PACKED_BYTES);
     std::vector<uint8_t> newPlane(PLANE_BYTES), oldPlane(PLANE_BYTES);
     srand(5);
-    for (uint8_t rotation : {uint8_t(1), uint8_t(3)}) {
+    // Landscape (0, 2) too: plan rows are source rows there.
+    for (uint8_t rotation : {uint8_t(1), uint8_t(3), uint8_t(0), uint8_t(2)}) {
         for (auto& v : shades) v = rand() & 1 ? 3 : 0;
         packSource(source.data(), shades.data(), rotation);
         p.seed(3);
         p.target(source.data());
         p.masks(black.data(), white.data());
-        masksToPlanes(black.data(), white.data(), newPlane.data(), oldPlane.data());
+        masksToPlanes(black.data(), white.data(), newPlane.data(), oldPlane.data(), landscape(rotation));
         GameViewport::pack(packed.data(), shades.data(), rotation);
         assert(memcmp(packed.data(), newPlane.data(), PLANE_BYTES) == 0);
         for (uint8_t o : oldPlane) assert(o == 0xFF);  // no white drive
@@ -111,6 +112,24 @@ int main() {
         int blackDots = 0;
         for (uint8_t b : packed) blackDots += 8 - __builtin_popcount(b);
         assert(blackDots == PLANE_BYTES * 8 * BAYER_LEVEL[shade] / 16);
+    }
+    // Landscape dithering: black and white pixels land where GameViewport's
+    // landscape pack puts them, and the Bayer pattern follows the window
+    // (row 0 of rotation 0 is window row 0; rotation 2 is turned half round).
+    for (uint8_t rotation : {uint8_t(0), uint8_t(2)}) {
+        for (auto& v : shades) v = rand() & 1 ? 3 : 0;
+        std::vector<uint8_t> reference(PLANE_BYTES);
+        packDithered(packed.data(), shades.data(), rotation);
+        GameViewport::pack(reference.data(), shades.data(), rotation);
+        assert(memcmp(packed.data(), reference.data(), PLANE_BYTES) == 0);
+        memset(shades.data(), 1, PIXELS);
+        packDithered(packed.data(), shades.data(), rotation);
+        for (int row = 0; row < LANDSCAPE_ROWS; ++row)
+            for (int c = 0; c < WIN_W; ++c) {
+                const int wy = rotation == 0 ? row : WIN_H - 1 - row, wx = rotation == 0 ? c : WIN_W - 1 - c;
+                const bool white = packed[row * LANDSCAPE_ROW_BYTES + c / 8] & (0x80 >> (c % 8));
+                assert(white == !(BAYER[wy & 3][wx & 3] < BAYER_LEVEL[1]));
+            }
     }
 
     // Image clock keeps its phase and skips missed slots.

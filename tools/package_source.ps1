@@ -26,7 +26,8 @@ try {
             Add-Source $file.FullName ".pio/libdeps/$target/$relative"
         }
     }
-    $framework=Join-Path $env:USERPROFILE '.platformio/packages/framework-arduinoespressif32'
+    # The framework the releases are built with (see package_release.ps1).
+    $framework=Join-Path $env:USERPROFILE '.platformio-book32/packages/framework-arduinoespressif32'
     foreach($part in @('cores','libraries','variants')) {
         foreach($file in (Get-ChildItem -LiteralPath (Join-Path $framework $part) -Recurse -File)) {
             $relative=$file.FullName.Substring($framework.Length+1).Replace('\','/')

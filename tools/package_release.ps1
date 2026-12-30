@@ -4,8 +4,11 @@ $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a semantic version, such as 1.2.14' }
 $repo = Split-Path $PSScriptRoot -Parent
 $python = Join-Path $env:USERPROFILE '.platformio/penv/Scripts/python.exe'
-$esptool = Join-Path $env:USERPROFILE '.platformio/packages/tool-esptoolpy/esptool.py'
-$bootApp = Join-Path $env:USERPROFILE '.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin'
+# Book32, Sticky and LILYGO are built with their own PlatformIO folder: the default
+# ~/.platformio holds another Arduino version, for other projects.
+$core = Join-Path $env:USERPROFILE '.platformio-book32'
+$esptool = Join-Path $core 'packages/tool-esptoolpy/esptool.py'
+$bootApp = Join-Path $core 'packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin'
 # The Metalio (ESP32-S31) is built with its own toolchain (tools/build_metalio.ps1);
 # its esptool knows the S31.
 $s31Esptool = Join-Path $env:USERPROFILE '.platformio-s31/penv/Scripts/esptool.exe'

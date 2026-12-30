@@ -45,6 +45,9 @@ private:
     std::atomic<bool> _wifiStarting{false}, _hotspotActive{false};
     std::atomic<bool> _changed{false};
     bool _updateAvailable = false;
+    bool _updateLoaded = false;                  // the last start's find was read
+    std::atomic<bool> _updateChecked{false};     // GitHub has answered since the start
+    std::atomic<unsigned long> _updateCheckedAt{0};
     String _updateVersion;
     TaskHandle_t _updateTaskHandle = nullptr;
     TaskHandle_t _wifiTaskHandle = nullptr;

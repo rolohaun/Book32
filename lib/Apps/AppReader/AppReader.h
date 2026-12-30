@@ -74,6 +74,7 @@ private:
     void scanBooks();
     void drawLibrary();
     void drawLoadingScreen(const char* title, const char* status, uint8_t progress, bool fullRefresh);
+    class OpeningScreen;  // the loading screen while a book opens (AppReader.cpp)
     // A book without a cover picture: a cloth binding with its title.
     void drawPlainCover(Book32Display& display, int x, int y, int w, int h, const String& title);
     // A bookshelf cover shown in gray (Book32): its place and 8-bit gray image.

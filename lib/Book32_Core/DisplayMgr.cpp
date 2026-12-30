@@ -260,6 +260,13 @@ void DisplayMgr::finishBootScreen() {
     display.forceNextFull();
 #endif
 #if BOOK32_ASYNC_BOOT_SCREEN
+    // A status not yet on the panel would cost a refresh (~1 s) only for the
+    // first screen to replace it: drop it, and wait for the frame being drawn.
+    if (_bootLock) {
+        xSemaphoreTake(_bootLock, portMAX_DELAY);
+        _bootPending = false;
+        xSemaphoreGive(_bootLock);
+    }
     waitForBootScreenIdle();
     _bootFinished = true;
 #endif

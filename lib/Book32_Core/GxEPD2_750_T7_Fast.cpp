@@ -33,23 +33,40 @@ void GxEPD2_750_T7_Fast::writeScreenBuffer(uint8_t value)
 {
   _initial_write = false; // initial full screen buffer clean done
   if (!_using_partial_mode) _Init_Part();
-  _writeCommand(0x13); // set current
-  _startTransfer();
-  for (uint32_t i = 0; i < uint32_t(WIDTH) * uint32_t(HEIGHT) / 8; i++)
-  {
-    _transfer(value);
-  }
-  _endTransfer();
+  _fillPlane(0x13, value); // set current
   if (_initial_refresh)
   {
-    _writeCommand(0x10); // preset previous
-    _startTransfer();
-    for (uint32_t i = 0; i < uint32_t(WIDTH) * uint32_t(HEIGHT) / 8; i++)
-    {
-      _transfer(0xFF); // 0xFF is white
-    }
-    _endTransfer();
+    _fillPlane(0x10, 0xFF); // preset previous, 0xFF is white
   }
+}
+
+void GxEPD2_750_T7_Fast::_fillPlane(uint8_t command, uint8_t value)
+{
+  uint8_t row[WIDTH / 8];
+  memset(row, value, sizeof(row));
+  _writeCommand(command);
+  _startTransfer();
+  for (uint16_t y = 0; y < HEIGHT; y++) _pSPIx->writeBytes(row, sizeof(row));
+  _endTransfer();
+}
+
+// InkDeck: rows of a bitmap in whole SPI blocks. GxEPD2 sends every byte as a
+// transaction of its own, which took about three times as long per frame.
+void GxEPD2_750_T7_Fast::_sendRows(const uint8_t* first, int32_t pitch, uint16_t rowBytes, uint16_t rows, bool invert)
+{
+  _startTransfer();
+  if (!invert && pitch == rowBytes) _pSPIx->writeBytes(first, uint32_t(rowBytes) * rows);
+  else
+  {
+    uint8_t row[WIDTH / 8];
+    for (uint16_t y = 0; y < rows; y++, first += pitch)
+    {
+      if (!invert) { _pSPIx->writeBytes(first, rowBytes); continue; }
+      for (uint16_t j = 0; j < rowBytes; j++) row[j] = ~first[j];
+      _pSPIx->writeBytes(row, rowBytes);
+    }
+  }
+  _endTransfer();
 }
 
 void GxEPD2_750_T7_Fast::writeImage(const uint8_t bitmap[], int16_t x, int16_t y, int16_t w, int16_t h, bool invert, bool mirror_y, bool pgm)
@@ -72,31 +89,10 @@ void GxEPD2_750_T7_Fast::writeImage(const uint8_t bitmap[], int16_t x, int16_t y
   _writeCommand(0x91); // partial in
   _setPartialRamArea(x1, y1, w1, h1);
   _writeCommand(0x13);
-  _startTransfer();
-  for (int16_t i = 0; i < h1; i++)
-  {
-    for (int16_t j = 0; j < w1 / 8; j++)
-    {
-      uint8_t data;
-      // use wb, h of bitmap for index!
-      uint16_t idx = mirror_y ? j + dx / 8 + uint16_t((h - 1 - (i + dy))) * wb : j + dx / 8 + uint16_t(i + dy) * wb;
-      if (pgm)
-      {
-#if defined(__AVR) || defined(ESP8266) || defined(ESP32)
-        data = pgm_read_byte(&bitmap[idx]);
-#else
-        data = bitmap[idx];
-#endif
-      }
-      else
-      {
-        data = bitmap[idx];
-      }
-      if (invert) data = ~data;
-      _transfer(data);
-    }
-  }
-  _endTransfer();
+  (void)pgm; // program memory reads like any other on the ESP32
+  // use wb, h of bitmap for index!
+  const int32_t row0 = mirror_y ? h - 1 - dy : dy;
+  _sendRows(bitmap + dx / 8 + row0 * wb, mirror_y ? -int32_t(wb) : int32_t(wb), w1 / 8, h1, invert);
   _writeCommand(0x92); // partial out
   delay(1); // yield() to avoid WDT on ESP8266 and ESP32
 }
@@ -128,31 +124,11 @@ void GxEPD2_750_T7_Fast::writeImagePart(const uint8_t bitmap[], int16_t x_part, 
   _writeCommand(0x91); // partial in
   _setPartialRamArea(x1, y1, w1, h1);
   _writeCommand(0x13);
-  _startTransfer();
-  for (int16_t i = 0; i < h1; i++)
-  {
-    for (int16_t j = 0; j < w1 / 8; j++)
-    {
-      uint8_t data;
-      // use wb_bitmap, h_bitmap of bitmap for index!
-      uint16_t idx = mirror_y ? x_part / 8 + j + dx / 8 + uint16_t((h_bitmap - 1 - (y_part + i + dy))) * wb_bitmap : x_part / 8 + j + dx / 8 + uint16_t(y_part + i + dy) * wb_bitmap;
-      if (pgm)
-      {
-#if defined(__AVR) || defined(ESP8266) || defined(ESP32)
-        data = pgm_read_byte(&bitmap[idx]);
-#else
-        data = bitmap[idx];
-#endif
-      }
-      else
-      {
-        data = bitmap[idx];
-      }
-      if (invert) data = ~data;
-      _transfer(data);
-    }
-  }
-  _endTransfer();
+  (void)pgm;
+  // use wb_bitmap, h_bitmap of bitmap for index!
+  const int32_t row0 = mirror_y ? h_bitmap - 1 - (y_part + dy) : y_part + dy;
+  _sendRows(bitmap + x_part / 8 + dx / 8 + row0 * wb_bitmap, mirror_y ? -int32_t(wb_bitmap) : int32_t(wb_bitmap),
+            w1 / 8, h1, invert);
   _writeCommand(0x92); // partial out
   delay(1); // yield() to avoid WDT on ESP8266 and ESP32
 }
@@ -477,15 +453,29 @@ void GxEPD2_750_T7_Fast::_writePlaneRows(uint8_t command, const uint8_t* plane, 
   _endTransfer();
 }
 
-void GxEPD2_750_T7_Fast::pulseScan(const uint8_t* oldPlane, const uint8_t* newPlane, uint16_t x, uint16_t y, uint16_t w, uint16_t h)
+void GxEPD2_750_T7_Fast::pulseClear()
+{
+  _fillPlane(0x10, 0xFF); // old
+  _fillPlane(0x13, 0xFF); // new
+}
+
+void GxEPD2_750_T7_Fast::pulseStart(const uint8_t* oldPlane, const uint8_t* newPlane, uint16_t x, uint16_t y, uint16_t w, uint16_t h)
 {
   _PowerOn();
   _writeCommand(0x91); // partial in
   _setPartialRamArea(x, y, w, h);
   _writePlaneRows(0x10, oldPlane, w / 8, h); // old
   _writePlaneRows(0x13, newPlane, w / 8, h); // new
+  // Only the data is windowed. The scan stays the whole screen's, as the
+  // tones were measured (StickyGrayImage::BOOK32_TONES).
+  _setPartialRamArea(0, 0, WIDTH, HEIGHT);
   _writeCommand(0x12); // display refresh
-  _waitWhileBusy("pulse scan", 40);
+  delay(1); // the busy line needs a moment to go active
+}
+
+void GxEPD2_750_T7_Fast::pulseWait()
+{
+  _waitWhileBusy(nullptr, 130);
   _writeCommand(0x92); // partial out
 }
 

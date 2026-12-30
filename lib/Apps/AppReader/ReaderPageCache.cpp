@@ -83,6 +83,7 @@ bool ReaderPageCache::begin(const String& bookPath, uint32_t bookSize, uint32_t 
 }
 
 void ReaderPageCache::clearMemory() {
+    flush();
     _pages.clear();
     _completeChapters.clear();
     _recordCount = 0;
@@ -91,13 +92,24 @@ void ReaderPageCache::clearMemory() {
 
 bool ReaderPageCache::appendRecord(uint16_t chapter, uint16_t flags, uint32_t visibleOffset) {
     if (!_ready || _recordCount >= MAX_RECORDS) return false;
+    _pending.push_back({chapter, flags, visibleOffset});
+    _recordCount++;
+    return true;
+}
+
+void ReaderPageCache::flush() {
+    if (_pending.empty()) return;
+    std::vector<CacheRecord> records;
+    records.reserve(_pending.size());
+    for (const Pending& p : _pending) records.push_back({p.chapter, p.flags, p.visibleOffset});
     File file = EbookFS.open(CACHE_PATH, FILE_APPEND);
-    if (!file) return false;
-    CacheRecord record = {chapter, flags, visibleOffset};
-    bool written = file.write(reinterpret_cast<const uint8_t*>(&record), sizeof(record)) == sizeof(record);
-    file.close();
-    if (written) _recordCount++;
-    return written;
+    if (file) {
+        const size_t bytes = records.size() * sizeof(CacheRecord);
+        if (file.write(reinterpret_cast<const uint8_t*>(records.data()), bytes) != bytes)
+            Serial.println("AppReader: page cache not saved");
+        file.close();
+    }
+    _pending.clear();
 }
 
 bool ReaderPageCache::rememberPage(uint16_t chapter, uint32_t visibleOffset) {

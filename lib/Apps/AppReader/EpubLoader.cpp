@@ -1156,15 +1156,15 @@ void EpubLoader::parseToc(const String& navPath, const String& ncxPath) {
 }
 
 void EpubLoader::mapTocToSpine() {
+    // Each section's path once; the first section wins when two are the same.
+    std::map<String, int> sectionByPath;
+    for (int spineIndex = 0; spineIndex < static_cast<int>(spine.size()); spineIndex++)
+        sectionByPath.emplace(resolveZipHref(opfPath, spine[spineIndex].href), spineIndex);
     for (int tocIndex = 0; tocIndex < static_cast<int>(toc.size()); tocIndex++) {
-        for (int spineIndex = 0; spineIndex < static_cast<int>(spine.size()); spineIndex++) {
-            const String spineHref = resolveZipHref(opfPath, spine[spineIndex].href);
-            if (spineHref == toc[tocIndex].href) {
-                toc[tocIndex].spineIndex = spineIndex;
-                if (spine[spineIndex].tocIndex < 0) spine[spineIndex].tocIndex = tocIndex;
-                break;
-            }
-        }
+        const auto section = sectionByPath.find(toc[tocIndex].href);
+        if (section == sectionByPath.end()) continue;
+        toc[tocIndex].spineIndex = section->second;
+        if (spine[section->second].tocIndex < 0) spine[section->second].tocIndex = tocIndex;
     }
 
     int lastTocIndex = -1;

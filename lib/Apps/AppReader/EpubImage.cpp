@@ -1,4 +1,5 @@
 #include "EpubImage.h"
+#include "ImageResample.h"
 
 #include <JPEGDEC.h>
 #undef INTELSHORT
@@ -280,6 +281,15 @@ void resampleLine(const uint8_t* source, int sourceLength, int sourceStep,
     }
 }
 
+// Rows already at the target width, to the target height.
+void resampleColumns(const uint8_t* rows, int sourceHeight, uint8_t* target, int targetWidth, int targetHeight) {
+    ImageResample::Axis down;
+    if (down.begin(sourceHeight, targetHeight) && down.columns(rows, target, targetWidth)) return;
+    for (int x = 0; x < targetWidth; x++) {
+        resampleLine(rows + x, sourceHeight, targetWidth, target + x, targetHeight, targetWidth);
+    }
+}
+
 void resampleGray(const uint8_t* source, int sourceWidth, int sourceHeight,
                   uint8_t* target, int targetWidth, int targetHeight) {
     if (!source || !target || sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) return;
@@ -297,14 +307,16 @@ void resampleGray(const uint8_t* source, int sourceWidth, int sourceHeight,
         }
         return;
     }
+    ImageResample::Axis across;
+    const bool fast = across.begin(sourceWidth, targetWidth);
     for (int y = 0; y < sourceHeight; y++) {
-        resampleLine(source + static_cast<size_t>(y) * sourceWidth, sourceWidth, 1,
-                     rows + static_cast<size_t>(y) * targetWidth, targetWidth, 1);
+        const uint8_t* in = source + static_cast<size_t>(y) * sourceWidth;
+        uint8_t* out = rows + static_cast<size_t>(y) * targetWidth;
+        if (fast) across.row(in, out);
+        else resampleLine(in, sourceWidth, 1, out, targetWidth, 1);
         if ((y & 31) == 0) yield();
     }
-    for (int x = 0; x < targetWidth; x++) {
-        resampleLine(rows + x, sourceHeight, targetWidth, target + x, targetHeight, targetWidth);
-    }
+    resampleColumns(rows, sourceHeight, target, targetWidth, targetHeight);
     free(rows);
 }
 
@@ -334,6 +346,8 @@ struct PngContext {
     bool perceptual = false;  // see colorToGray()
     uint8_t* sourceLine = nullptr;
     uint8_t* rows = nullptr;  // sourceHeight x targetWidth, for area resampling
+    ImageResample::Axis across;
+    bool fast = false;        // `across` is ready
     int sourceWidth = 0;
     int sourceHeight = 0;
     int targetWidth = 0;
@@ -422,9 +436,9 @@ int pngDraw(PNGDRAW* draw) {
 
     if (context->rows) {
         if (draw->y >= 0 && draw->y < context->sourceHeight) {
-            resampleLine(context->sourceLine, context->sourceWidth, 1,
-                         context->rows + static_cast<size_t>(draw->y) * context->targetWidth,
-                         context->targetWidth, 1);
+            uint8_t* out = context->rows + static_cast<size_t>(draw->y) * context->targetWidth;
+            if (context->fast) context->across.row(context->sourceLine, out);
+            else resampleLine(context->sourceLine, context->sourceWidth, 1, out, context->targetWidth, 1);
         }
         return 1;
     }
@@ -680,12 +694,11 @@ bool decodePng(const uint8_t* data, size_t size, uint8_t* gray, int targetWidth,
     if (rowsBytes <= 2 * 1024 * 1024) {
         context.rows = allocatePsram(rowsBytes);
         if (context.rows) memset(context.rows, 255, rowsBytes);
+        context.fast = context.across.begin(sourceInfo.width, targetWidth);
     }
     int result = png->decode(&context, 0);
     if (result == PNG_SUCCESS && context.rows) {
-        for (int x = 0; x < targetWidth; x++) {
-            resampleLine(context.rows + x, sourceInfo.height, targetWidth, gray + x, targetHeight, targetWidth);
-        }
+        resampleColumns(context.rows, sourceInfo.height, gray, targetWidth, targetHeight);
     }
     if (context.rows) free(context.rows);
     free(sourceLine);

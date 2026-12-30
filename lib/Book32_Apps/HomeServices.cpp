@@ -4,11 +4,20 @@
 #include "../Book32_Update/GitHubMgr.h"
 #include "../../include/Config.h"
 #include "../../include/NetworkState.h"
+#include "../Book32_Update/VersionUtils.h"
+#include <Preferences.h>
 #include <WiFi.h>
 #include "../Book32_Core/GamepadMgr.h"
 #if BOOK32_HAS_INKBOY
 #include "NetworkWork.h"
 #endif
+
+namespace {
+constexpr const char* PREFS = "inkdeck";
+constexpr const char* KNOWN_UPDATE = "knownUpdate";
+// Home shows after every book: one good answer from GitHub lasts this long.
+constexpr unsigned long UPDATE_CHECK_INTERVAL_MS = 60UL * 60UL * 1000UL;
+}  // namespace
 
 HomeServices& HomeServices::getInstance() {
     static HomeServices instance;
@@ -31,9 +40,9 @@ bool HomeServices::offlineAppActive() const {
 void HomeServices::updateCheckTask(void* parameter) {
     HomeServices* self = static_cast<HomeServices*>(parameter);
 
-    // Wait for connection (max 10s)
+    // Wait for connection (max 20s: at startup this begins before Wi-Fi is up)
     int attempts = 0;
-    while (WiFi.status() != WL_CONNECTED && attempts < 20) {
+    while (WiFi.status() != WL_CONNECTED && attempts < 40) {
 #if BOOK32_HAS_INKBOY
         if (NetworkWork::gate().paused()) break;
 #endif
@@ -43,9 +52,22 @@ void HomeServices::updateCheckTask(void* parameter) {
 
     if (WiFi.status() == WL_CONNECTED) {
         UpdateInfo info = GitHubMgr::getInstance().checkUpdate(SYSTEM_VERSION);
-        self->_updateAvailable = info.available;
-        self->_updateVersion = info.available ? info.version : String();
-        if (info.available) self->_changed = true;  // Repaint to show the notice
+        if (info.version.length() > 0) {  // empty: no answer, so nothing new is known
+            self->_updateChecked = true;
+            self->_updateCheckedAt = millis();
+            const String version = info.available ? info.version : String();
+            if (info.available != self->_updateAvailable || version != self->_updateVersion) {
+                self->_updateVersion = version;
+                self->_updateAvailable = info.available;
+                self->_changed = true;  // Repaint to show (or drop) the notice
+                Preferences prefs;
+                if (prefs.begin(PREFS, false)) {
+                    if (info.available) prefs.putString(KNOWN_UPDATE, version);
+                    else prefs.remove(KNOWN_UPDATE);
+                    prefs.end();
+                }
+            }
+        }
     }
 
     self->_updateTaskHandle = nullptr;
@@ -207,7 +229,21 @@ void HomeServices::ensureWifiAwake() {
 void HomeServices::enter() {
     _lastFooter = footerText();
     ensureWifiAwake();
-    if (!_updateTaskHandle && !_updateAvailable) {
+    if (!_updateLoaded) {
+        // An update found before this start shows with the first screen, not
+        // as a second full repaint seconds later. The check still confirms it.
+        _updateLoaded = true;
+        Preferences prefs;
+        if (prefs.begin(PREFS, true)) {
+            const String version = prefs.isKey(KNOWN_UPDATE) ? prefs.getString(KNOWN_UPDATE) : String();
+            prefs.end();
+            if (VersionUtils::isNewer(version, SYSTEM_VERSION)) {
+                _updateVersion = version;
+                _updateAvailable = true;
+            }
+        }
+    }
+    if (!_updateTaskHandle && (!_updateChecked || millis() - _updateCheckedAt >= UPDATE_CHECK_INTERVAL_MS)) {
         xTaskCreatePinnedToCore(updateCheckTask, "UpdateCheck", 8192, this, 1, &_updateTaskHandle, tskNO_AFFINITY);
     }
 }

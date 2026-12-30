@@ -72,10 +72,14 @@ class GxEPD2_750_T7_Fast : public GxEPD2_EPD
     void hibernate(); // turns powerOff() and sets controller to deep sleep for minimum power use, ONLY if wakeable by RST (rst >= 0)
     // InkDeck: per-pixel pulse drive (grayscale sleep covers). After a full
     // refresh, load a one-phase waveform: old/new K->W pulses white, W->K
-    // pulses black, unchanged pixels are held. Each scan writes both planes of
-    // a window (rows of w/8 bytes, x and w multiples of 8) and refreshes it.
+    // pulses black, unchanged pixels are held. pulseClear() makes both planes
+    // white; each pass then writes both planes of a window (rows of w/8 bytes,
+    // x and w multiples of 8) and scans the screen. The panel works on its own
+    // between pulseStart() and pulseWait(): time to prepare the next pass.
     void pulseBegin(uint8_t frames);
-    void pulseScan(const uint8_t* oldPlane, const uint8_t* newPlane, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
+    void pulseClear();
+    void pulseStart(const uint8_t* oldPlane, const uint8_t* newPlane, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
+    void pulseWait();
     // Back to the normal waveforms on the next refresh.
     void pulseEnd();
     // After pulsing grays in: the black-and-white frame (native rows, 1 = white)
@@ -91,6 +95,8 @@ class GxEPD2_750_T7_Fast : public GxEPD2_EPD
   private:
     bool _grayHeld = false;
     void _writePulseLut(uint8_t command, uint8_t voltages, uint8_t frames);
+    void _fillPlane(uint8_t command, uint8_t value);
+    void _sendRows(const uint8_t* first, int32_t pitch, uint16_t rowBytes, uint16_t rows, bool invert);
     void _writePlaneRows(uint8_t command, const uint8_t* plane, uint16_t rowBytes, uint16_t rows);
     void _setPartialRamArea(uint16_t x, uint16_t y, uint16_t w, uint16_t h);
     void _PowerOn();

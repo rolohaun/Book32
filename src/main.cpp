@@ -390,9 +390,8 @@ void loop() {
     stage("battery");
     DisplayMgr::getInstance().update();  // Power the panel down between updates
     stage("display");
-#if BOOK32_IDLE_ALL_APPS
     // Idle (no input for 1.5 s, at 80 MHz): rest between passes instead of
-    // spinning. Input is still polled 100 times a second.
+    // spinning. Input is still polled 100 times a second (the Book32 and the
+    // Sticky read their buttons in a task of their own).
     if (BatteryMgr::getInstance().cpuReduced()) vTaskDelay(pdMS_TO_TICKS(10));
-#endif
 }

@@ -36,7 +36,9 @@
 
 static const char* READER_PROGRESS_PATH = "/reader_progress.json";
 static const uint32_t READER_LAYOUT_VERSION = 7;
-static const unsigned long PROGRESS_SAVE_DELAY_MS = 2000;
+// Saving holds the main loop (and so the next page turn) for 0.1 to 1 s of
+// flash work: wait until paging has stopped. Closing and sleeping save at once.
+static const unsigned long PROGRESS_SAVE_DELAY_MS = 5000;
 
 // The library is a bookshelf: three rounded planks of three books, each book
 // standing on its plank with its title on the plank's front. Covers are decoded (and cached) at
@@ -516,6 +518,10 @@ void AppReader::start() {
             markProgressInactive();
         }
     }
+    // Before the first drawing, which takes seconds: a network start that
+    // finishes meanwhile must see the library as home, not as an open book
+    // (it would drop Wi-Fi), and a known update belongs on that first screen.
+    syncHome();
 }
 
 void AppReader::stop() {
@@ -906,6 +912,7 @@ void AppReader::handleInput(InputAction action) {
 
 void AppReader::backToLibrary() {
     closeBook();
+    _pageTurnStartedAt = 0;  // the press that closed the book was not a page turn
     _state = VIEW_LIBRARY;
     _libraryFirstDraw = true;
     _librarySelectionOnlyRedraw = false;
@@ -1068,12 +1075,83 @@ void preferPsramWhileReading(bool reading) {
 }
 }  // namespace
 
+// The loading screen while a book opens. Most books open in well under a
+// second, but every step of the bar costs a panel refresh (about 1 s on the
+// Book32): three steps used to make up most of the wait.
+class AppReader::OpeningScreen {
+public:
+#if BOOK32_ASYNC_BOOT_SCREEN
+    // Book32: nothing at first. A book still opening after SHOW_AFTER_MS gets
+    // the screen, drawn by a task while opening goes on (books are in internal
+    // flash, not on the panel's bus). Nothing else may draw until finish().
+    OpeningScreen(AppReader& reader, const char* status, uint8_t progress, bool fullRefresh)
+        : _reader(reader), _full(fullRefresh), _status(status), _progress(progress) {
+        _stop = xSemaphoreCreateBinary();
+        _ended = xSemaphoreCreateBinary();
+        _running = _stop && _ended &&
+                   xTaskCreatePinnedToCore(task, "OpeningBook", 6144, this, 1, nullptr, 0) == pdPASS;
+        if (!_running) _reader.drawLoadingScreen("Opening book", status, progress, fullRefresh);
+    }
+    ~OpeningScreen() {
+        finish();
+        if (_stop) vSemaphoreDelete(_stop);
+        if (_ended) vSemaphoreDelete(_ended);
+    }
+    void step(const char* status, uint8_t progress) {
+        _status = status;
+        _progress = progress;
+    }
+    // Before anything else draws.
+    void finish() {
+        if (!_running) return;
+        _running = false;
+        xSemaphoreGive(_stop);
+        xSemaphoreTake(_ended, portMAX_DELAY);
+    }
+
+private:
+    static constexpr uint32_t SHOW_AFTER_MS = 1200;
+    static void task(void* parameter) {
+        OpeningScreen* self = static_cast<OpeningScreen*>(parameter);
+        if (xSemaphoreTake(self->_stop, pdMS_TO_TICKS(SHOW_AFTER_MS)) != pdTRUE)
+            self->_reader.drawLoadingScreen("Opening book", self->_status, self->_progress, self->_full);
+        xSemaphoreGive(self->_ended);  // the object may be gone after this
+        vTaskDelete(nullptr);
+    }
+    AppReader& _reader;
+    const bool _full;
+    const char* volatile _status;
+    volatile uint8_t _progress;
+    SemaphoreHandle_t _stop = nullptr, _ended = nullptr;
+    bool _running = false;
+#else
+    // The other boards may share the panel's bus with the card that holds the
+    // books: the screen is drawn first, and again only for a slow book.
+    OpeningScreen(AppReader& reader, const char* status, uint8_t progress, bool fullRefresh) : _reader(reader) {
+        _reader.drawLoadingScreen("Opening book", status, progress, fullRefresh);
+        _shownAt = millis();
+    }
+    void step(const char* status, uint8_t progress) {
+        if (millis() - _shownAt < REDRAW_AFTER_MS) return;
+        _reader.drawLoadingScreen("Opening book", status, progress, false);
+        _shownAt = millis();
+    }
+    void finish() {}
+
+private:
+    static constexpr uint32_t REDRAW_AFTER_MS = 1500;
+    AppReader& _reader;
+    unsigned long _shownAt = 0;
+#endif
+};
+
 bool AppReader::openBook(const String& path, bool restoreProgress) {
+    const unsigned long openedAt = millis();
     // Reading keeps the radio off (at home the library had it on).
     leaveHome();
     powerDownRadio();
     String fullPath = "/ebooks" + path;
-    drawLoadingScreen("Opening book", "Indexing chapters...", 15, _libraryFirstDraw);
+    OpeningScreen opening(*this, "Indexing chapters...", 15, _libraryFirstDraw);
     closeBook(false);
     preferPsramWhileReading(true);
     _currentBookPath = path;
@@ -1088,10 +1166,17 @@ bool AppReader::openBook(const String& path, bool restoreProgress) {
         _currentBookPath = "";
         _currentBookSize = 0;
         _currentBookFingerprint = 0;
+        preferPsramWhileReading(false);
+        // Back to the shelf: without this the loading screen stayed up.
+        opening.finish();
+        _libraryFirstDraw = true;
+        _librarySelectionOnlyRedraw = false;
+        _needsRedraw = true;
         return false;
     }
+    const unsigned long indexedAt = millis();
     ReaderChapters::remember(path, _currentBookFingerprint, *_epubLoader);  // for the web page
-    drawLoadingScreen("Opening book", "Loading book content...", 70, false);
+    opening.step("Loading book content...", 70);
     if (!_textRenderer) {
         DisplayMgr& dispMgr = DisplayMgr::getInstance();
         Book32Display& display = dispMgr.getDisplay();
@@ -1119,7 +1204,7 @@ bool AppReader::openBook(const String& path, bool restoreProgress) {
     bool restored = restoreProgress && loadBookProgress(path, restoreChapter, restorePointer, restorePage,
                                                         restoreVisibleOffset, hasVisibleOffset);
 
-    drawLoadingScreen("Opening book", restored ? "Restoring your page..." : "Laying out first page...", 88, false);
+    opening.step(restored ? "Restoring your page..." : "Laying out first page...", 88);
     loadChapter(restored ? restoreChapter : 0);
     if (restored && restoreChapter == _currentChapter) {
         if (hasVisibleOffset) {
@@ -1140,8 +1225,12 @@ bool AppReader::openBook(const String& path, bool restoreProgress) {
 
     _state = VIEW_READING;
     _readingFirstDraw = true;
-    saveReadingProgress(true);
+    queueProgressSave();  // once the page is up
     _needsRedraw = true;
+    const unsigned long readyAt = millis();
+    opening.finish();
+    Serial.printf("AppReader: book ready in %lums (index %lums, %u chapters)\n", readyAt - openedAt,
+                  indexedAt - openedAt, static_cast<unsigned>(_epubLoader->getChapterCount()));
     return true;
 }
 
@@ -1211,6 +1300,7 @@ void AppReader::queueProgressSave() {
 void AppReader::saveReadingProgress(bool resumeOnBoot) {
     _progressSavePending = false;
     if (_currentBookPath.length() == 0 || _state != VIEW_READING) return;
+    _pageCache.flush();
 
     DynamicJsonDocument doc(4096);
     if (EbookFS.exists(READER_PROGRESS_PATH)) {
@@ -1998,9 +2088,10 @@ void AppReader::rebuildPageHistory() {
 
     uint32_t currentOffset = currentVisibleOffset();
     std::vector<uint32_t> pages = _pageCache.pagesForChapter(static_cast<uint16_t>(_currentChapter));
+    ReaderPosition::Scan scan;  // the offsets ascend: one pass over the chapter
     for (uint32_t offset : pages) {
         if (offset >= currentOffset) break;
-        _pageHistory.push_back(ReaderPosition::fromVisibleOffset(_currentRichContent, offset));
+        _pageHistory.push_back(ReaderPosition::fromVisibleOffset(_currentRichContent, offset, &scan));
     }
 }
 

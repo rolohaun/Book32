@@ -14,45 +14,69 @@ bool Book32Display::drawGrayCover(uint8_t* gray, int x, int y, int w, int h) {
 }
 
 bool Book32Display::drawGrayImage(const uint8_t* pulses, int x, int y, int w, int h) {
-    constexpr int W = GxEPD2_750_T7_Fast::WIDTH, H = GxEPD2_750_T7_Fast::HEIGHT, PITCH = W / 8;
-    constexpr size_t FRAME_BYTES = size_t(PITCH) * H;
-    if (!pulses) return false;
+    constexpr int W = GxEPD2_750_T7_Fast::WIDTH, H = GxEPD2_750_T7_Fast::HEIGHT;
+    if (!pulses || w <= 0 || h <= 0) return false;
     uint8_t maxPulses = 0;
     for (size_t i = 0, n = size_t(w) * h; i < n; ++i) maxPulses = std::max(maxPulses, pulses[i]);
     if (!maxPulses) return true;
-    // As on the Sticky: each pass is a native plane (rows of 100 bytes,
-    // 1 = white) against an all-white old plane, so every black pixel of the
-    // pass gets one black pulse and the rest are held.
-    uint8_t* plane = static_cast<uint8_t*>(heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    uint8_t* white = static_cast<uint8_t*>(heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    // Native byte offset and bit of each image pixel (GxEPD2_BW's rotation).
-    uint32_t* where = static_cast<uint32_t*>(heap_caps_malloc(sizeof(uint32_t) * w * h, MALLOC_CAP_SPIRAM));
-    if (!plane || !white || !where) { free(plane); free(white); free(where); return false; }
-    memset(white, 0xFF, FRAME_BYTES);
+
+    // The image's place on the native panel (GxEPD2_BW's rotation), widened to
+    // whole bytes: only this window is built and sent for each pass.
     const uint8_t rotation = getRotation();
+    auto toNative = [&](int px, int py, int& nx, int& ny) {
+        nx = px; ny = py;
+        if (rotation == 1) { nx = W - 1 - py; ny = px; }
+        else if (rotation == 3) { nx = py; ny = H - 1 - px; }
+        else if (rotation == 2) { nx = W - 1 - px; ny = H - 1 - py; }
+    };
+    int ax, ay, bx, by;
+    toNative(x, y, ax, ay);
+    toNative(x + w - 1, y + h - 1, bx, by);
+    const int x0 = std::max(0, std::min(ax, bx)) & ~7, x1 = std::min(W, (std::max(ax, bx) + 8) & ~7);
+    const int y0 = std::max(0, std::min(ay, by)), y1 = std::min(H, std::max(ay, by) + 1);
+    if (x0 >= x1 || y0 >= y1) return true;
+    const int nw = x1 - x0, nh = y1 - y0;
+    const size_t planeBytes = size_t(nw / 8) * nh;
+
+    // Pulse counts in the panel's order, so that each pass reads straight through.
+    uint8_t* native = static_cast<uint8_t*>(heap_caps_calloc(size_t(nw) * nh, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    uint8_t* plane = static_cast<uint8_t*>(heap_caps_malloc(planeBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    uint8_t* white = static_cast<uint8_t*>(heap_caps_malloc(planeBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!native || !plane || !white) { free(native); free(plane); free(white); return false; }
+    memset(white, 0xFF, planeBytes);
     for (int row = 0; row < h; ++row)
         for (int col = 0; col < w; ++col) {
-            int nx = x + col, ny = y + row;
-            if (rotation == 1) { const int t = nx; nx = W - 1 - ny; ny = t; }
-            else if (rotation == 3) { const int t = nx; nx = ny; ny = H - 1 - t; }
-            else if (rotation == 2) { nx = W - 1 - nx; ny = H - 1 - ny; }
-            where[row * w + col] = (nx < 0 || nx >= W || ny < 0 || ny >= H)
-                ? UINT32_MAX : (uint32_t(ny * PITCH + nx / 8) << 3) | (nx & 7);
+            int nx, ny;
+            toNative(x + col, y + row, nx, ny);
+            if (nx >= x0 && nx < x1 && ny >= y0 && ny < y1) native[size_t(ny - y0) * nw + (nx - x0)] = pulses[row * w + col];
         }
+
+    // As on the Sticky: each pass is a native plane (1 = white) against an
+    // all-white old plane, so every black pixel of the pass gets one black
+    // pulse and the rest are held.
+    auto buildPass = [&](uint8_t pass) {
+        const uint8_t* in = native;
+        for (size_t i = 0; i < planeBytes; ++i, in += 8) {
+            uint8_t bits = 0;
+            for (int b = 0; b < 8; ++b) bits = uint8_t(bits << 1) | (in[b] < pass);
+            plane[i] = bits;
+        }
+    };
 
     const uint32_t started = millis();
     epd2.pulseBegin(StickyGrayImage::BOOK32_PULSE_FRAMES);
+    epd2.pulseClear();
+    buildPass(1);
     for (uint8_t pass = 1; pass <= maxPulses; ++pass) {
-        memset(plane, 0xFF, FRAME_BYTES);
-        for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
-            if (pulses[i] >= pass && where[i] != UINT32_MAX) plane[where[i] >> 3] &= ~(0x80 >> (where[i] & 7));
-        epd2.pulseScan(white, plane, 0, 0, W, H);
+        epd2.pulseStart(white, plane, x0, y0, nw, nh);
+        if (pass < maxPulses) buildPass(pass + 1);  // while the panel works
+        epd2.pulseWait();
     }
     epd2.pulseEnd();
     epd2.setGrayHeld(true);
+    free(native);
     free(plane);
     free(white);
-    free(where);
     Serial.printf("Book32Display: grayscale image %dx%d, %u passes in %lu ms\n", w, h, maxPulses,
                   millis() - started);
     return true;

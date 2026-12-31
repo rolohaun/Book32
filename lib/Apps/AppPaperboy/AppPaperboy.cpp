@@ -181,6 +181,7 @@ void AppPaperboy::start() {
     _display = InkadeSettings::Active();
     InkadeSettings::load(_display);  // defaults when the card has none
     DisplayMgr::getInstance().getDisplay().setGameSettings(_display.video);
+    DisplayMgr::getInstance().getDisplay().setGameVcom(_display.vcomSteps);
 #endif
     InputMgr::getInstance().setSerialHandler([this](const char* line) { serialCommand(line); });
     loadFrameRate();

@@ -94,6 +94,13 @@ String hex(const uint8_t* data, size_t length, const char* separator) {
 }
 }
 
+bool StickyPanelInfo::readOptions(uint8_t* out) {
+    pinMode(EPD_SCK, OUTPUT);
+    digitalWrite(EPD_SCK, LOW);
+    pinMode(EPD_MOSI, OUTPUT);
+    return receive<0x2D>(out, OPTION_BYTES);
+}
+
 void StickyPanelInfo::read() {
     *this = StickyPanelInfo();
     pinMode(EPD_CS, OUTPUT);
@@ -124,7 +131,7 @@ void StickyPanelInfo::read() {
     sendByte<0x22>(LOAD_ONLY);
     send<0x20>();
     if (!waitBusyLow(500)) return;
-    optionsRead = receive<0x2D>(options, sizeof(options));
+    optionsRead = readOptions(options);
     userIdRead = receive<0x2E>(userId, sizeof(userId));
     uint8_t raw[2];
     temperatureRead = receive<0x1B>(raw, sizeof(raw));

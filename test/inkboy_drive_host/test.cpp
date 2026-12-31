@@ -140,10 +140,16 @@ int main() {
     assert(wakeTime(0, 10, 100, true, 95) == 100);   // it does not: wait for the image
     assert(wakeTime(0, 10, 100, false, 50) == 100);
 
+    // Game VCOM: 0.1 V steps from the panel's own, at most 1 V, within the chip's range.
+    assert(vcomCode(0x64, 0) == 0x64 && vcomCode(0x64, -10) == 0x8C && vcomCode(0x8C, 10) == 0x64);
+    assert(vcomCode(0x64, -50) == 0x8C && vcomCode(0x64, 50) == 0x3C);
+    assert(vcomCode(0x10, 10) == 0x08 && vcomCode(0xA0, -10) == 0xA0);
+    assert(vcomVolts(0x64) == -2.5f && vcomVolts(0x8C) == -3.5f);
+
     Settings s = DEFAULT_SETTINGS;
     sanitize(s);
     assert(s.mode == MODE_GRAYSCALE && s.blackPulses == 8 && s.holds == 0xc667 && s.immediate);
 
-    puts("InkBoy drive PASS: dithered counters, gray doses, pair/hold, plan order, Bayer, image clock");
+    puts("InkBoy drive PASS: dithered counters, gray doses, pair/hold, plan order, Bayer, image clock, game VCOM");
     return 0;
 }

@@ -15,13 +15,13 @@ using namespace InkBoyDrive;
 constexpr int LEFT = 20, WIDTH = 440, ROW_Y = 124, ROW_H = 46, ROW_STEP = 50, MAX_ROWS = 13;
 constexpr int MINUS_X = 280, PLUS_X = 416, BUTTON_W = 44;
 constexpr int MESSAGE_Y = 784;
-constexpr int INFO_Y = 500, INFO_STEP = 28;  // below the Display page's seven rows at most
+constexpr int INFO_Y = 532, INFO_STEP = 25;  // below the Display page's eight rows at most
 static_assert(ROW_Y + MAX_ROWS * ROW_STEP <= MESSAGE_Y, "rows fit above the message line");
 
 // Row ids. Preset files add an index to their base. The grayscale drive's own
 // tuning (doses, holds, history...) comes from presets or USB serial only.
 enum : int {
-    R_MODE, R_SHOW_FPS, R_PRESET, R_BLACK, R_WHITE, R_RESET, R_SCREEN,
+    R_MODE, R_SHOW_FPS, R_PRESET, R_BLACK, R_WHITE, R_VCOM, R_RESET, R_SCREEN,
     R_PRESET_DEFAULT = 400, R_PRESET_SAVE_NEW, R_PRESET_SAVE,
     R_PRESET_FILE = 500,   // + file index
 };
@@ -107,6 +107,7 @@ std::vector<int> AppPaperboy::settingsRows() const {
     case PAGE_MAIN:
         rows = {R_SCREEN, R_MODE, R_SHOW_FPS, R_PRESET};
         if (_display.video.mode == MODE_DITHERED) rows.insert(rows.end(), {R_BLACK, R_WHITE});
+        if (DisplayMgr::getInstance().getDisplay().panelInfo().optionsRead) rows.push_back(R_VCOM);
         rows.push_back(R_RESET);
         break;
     case PAGE_PRESETS:
@@ -133,6 +134,7 @@ String AppPaperboy::rowLabel(int id) const {
     case R_PRESET: return "Preset: " + _display.preset[mode] + (_display.modified[mode] ? "*" : "");
     case R_BLACK: return "Black pulses";
     case R_WHITE: return "White pulses";
+    case R_VCOM: return "Game VCOM";
     case R_RESET: return "Restore default";
     case R_PRESET_DEFAULT: return "Load Default";
     case R_PRESET_SAVE_NEW: return "Save as new";
@@ -149,6 +151,11 @@ String AppPaperboy::rowValue(int id) const {
     case R_SHOW_FPS: return v.showFps ? "On" : "Off";
     case R_BLACK: return String(v.blackPulses);
     case R_WHITE: return String(v.whitePulses);
+    case R_VCOM: {
+        if (!_display.vcomSteps) return "Panel";
+        const uint8_t panel = DisplayMgr::getInstance().getDisplay().panelInfo().options[1];
+        return String(vcomVolts(vcomCode(panel, _display.vcomSteps)), 1) + "V";
+    }
     }
     return "";
 }
@@ -175,7 +182,13 @@ void AppPaperboy::changeRow(int id, int delta) {
         return;
     case R_BLACK: v.blackPulses = step<uint8_t>(v.blackPulses, delta, 1, DITHER_PULSES_MAX); break;
     case R_WHITE: v.whitePulses = step<uint8_t>(v.whitePulses, delta, 1, DITHER_PULSES_MAX); break;
+    case R_VCOM:
+        // + goes toward zero. The panel's own value stays the middle.
+        _display.vcomSteps = step<int>(_display.vcomSteps, delta, -VCOM_STEPS_MAX, VCOM_STEPS_MAX);
+        settingsChanged(false);
+        return;
     case R_RESET:
+        _display.vcomSteps = 0;  // fall through
     case R_PRESET_DEFAULT: {
         const bool fps = v.showFps;
         if (mode == MODE_GRAYSCALE) {
@@ -234,6 +247,7 @@ void AppPaperboy::settingsChanged(bool modeSetting) {
     }
     if (!InkadeSettings::save(_display)) _settingsMessage = "Settings not saved; check the MicroSD card";
     DisplayMgr::getInstance().getDisplay().setGameSettings(_display.video);
+    DisplayMgr::getInstance().getDisplay().setGameVcom(_display.vcomSteps);
     _redraw = true;
 }
 
@@ -282,7 +296,7 @@ void AppPaperboy::paintSettings() {
         int y = INFO_Y;
         d.drawFastHLine(LEFT, y, WIDTH, GxEPD_BLACK);
         text(d, "Panel information", LEFT, y + 14);
-        y += 46;
+        y += 42;
         for (const String& line : d.panelInfo().lines()) { text(d, line, LEFT, y); y += INFO_STEP; }
         text(d, "InkDeck " SYSTEM_VERSION, LEFT, y);
     }
@@ -309,11 +323,18 @@ void AppPaperboy::settingsTap(uint16_t x, uint16_t y) {
 //   set mode gray|dither   set show_fps 0|1   set black N   set white N
 //   set dose KL N (from, to: K D L W)   set hold KL 0|1   set retarget 50..150
 //   set pair 0|1   set policy auto|one   set history 0..3
+//   set vcom -10..10 (0.1 V steps from the panel's)   vcom (reads the register)
 //   set return LKL N   set reverse LKL N (0 = base)   show
 void AppPaperboy::serialSetting(const char* line) {
     Settings& v = _display.video;
     char a[12] = {}, b[12] = {};
     int n = 0;
+    if (!strcmp(line, "vcom")) {  // also during a game
+        const int code = DisplayMgr::getInstance().getDisplay().readVcomCode();
+        if (code < 0) Serial.println("Inkade: VCOM not readable");
+        else Serial.printf("Inkade: VCOM register %.2f V (%02X)\n", vcomVolts(code), code);
+        return;
+    }
     auto shade = [](char c) { for (int i = 0; i < 4; ++i) if (SHADE[i] == c) return i; return -1; };
     auto route = [](const char* s) {
         for (int r = 0; r < ROUTES; ++r) {
@@ -344,6 +365,9 @@ void AppPaperboy::serialSetting(const char* line) {
         v.holds = n ? (v.holds | bit) : (v.holds & ~bit);
     } else if (sscanf(line, "set return %11s %d", b, &n) == 2 && route(b) >= 0) {
         v.adaptive.returnDelta[route(b)] = n;
+    } else if (sscanf(line, "set vcom %d", &n) == 1) {
+        _display.vcomSteps = std::max(-VCOM_STEPS_MAX, std::min(VCOM_STEPS_MAX, n));
+        modeSetting = false;
     } else if (sscanf(line, "set reverse %11s %d", b, &n) == 2 && route(b) >= 0) {
         v.adaptive.reversePercent[route(b)] = n;
     } else {

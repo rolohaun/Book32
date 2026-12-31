@@ -48,6 +48,11 @@ public:
     bool refreshGame(bool = false, bool = true) { return _video.refresh(); }
     // Settings, applied the next time game mode starts.
     void setGameSettings(const InkBoyDrive::Settings& settings) { _video.setSettings(settings); }
+    // VCOM for games, in 0.1 V steps from the panel's own (InkBoyDrive::vcomCode);
+    // 0 leaves the panel's. Applied the next time game mode starts.
+    void setGameVcom(int steps) { _gameVcomSteps = steps; }
+    // Test hook: the VCOM register (0x2C) as the controller holds it now, or -1.
+    int readVcomCode();
     // Nonzero while drive remains (pixels, or 1 for the HOLD ending).
     unsigned gamePending() const { return _video.pending(); }
     // Sleep until the next scan may start (fast_display_wait_slot).
@@ -88,6 +93,7 @@ private:
     bool _gaming = false;
     bool _gamePowered = false;
     uint8_t _gameRotation = 3;
+    int _gameVcomSteps = 0;
     InkBoyVideo _video;
     // Commands go through an allowlist checked at compile time.
     template <uint8_t Command> void gameCommand(const uint8_t* data = nullptr, size_t length = 0);

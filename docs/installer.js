@@ -68,6 +68,27 @@ const profiles = {
   }
 };
 
+// Unlisted test builds, opened with ?test=<name>. Nothing on the page links to
+// them; without the parameter the installer offers the stable release only.
+const testBuilds = {
+  'sticky-vcom': {
+    profile: 'sticky',
+    preselect: ['inkade'],
+    changes: {
+      version: '1.5.7 VCOM test',
+      manifest: 'manifest-sticky-vcom-test.json',
+      status: 'Test build · not a stable release',
+      detail: 'Adds the Game VCOM setting to Inkade',
+      description: 'Test build for a Seeed Studio Sticky that ghosts in Inkade. It is InkDeck 1.5.7 plus a Game VCOM setting. Tick the apps you use; Inkade is already ticked.',
+      after: 'Open Inkade > Display > Game VCOM. Play the same game for about a minute at Panel, then -3.0V, then -2.5V, and compare. Tap the game picture to clean the screen. Stop if a setting looks worse. Restore default puts it back.'
+    }
+  }
+};
+const pageParams = new URLSearchParams(window.location.search);
+const testName = pageParams.get('test');
+const testBuild = Object.hasOwn(testBuilds, testName) ? testBuilds[testName] : null;
+if (testBuild) Object.assign(profiles[testBuild.profile], testBuild.changes);
+
 const deviceCards = [...document.querySelectorAll('[data-profile]')];
 const appCards = [...document.querySelectorAll('[data-app]')];
 const flashButton = document.querySelector('#flash-button');
@@ -120,7 +141,7 @@ function selectDevice(profileId) {
   flashDescription.textContent = profile.description;
   afterFlashing.textContent = profile.after;
   document.querySelector('#release-name').textContent = `InkDeck ${profile.version}`;
-  document.querySelector('#release-status').textContent = 'Stable release · December 16, 2026';
+  document.querySelector('#release-status').textContent = profile.status || 'Stable release · December 16, 2026';
   document.querySelector('#release-detail').textContent = profile.detail || 'Firmware + web interface';
   flashButton.lastChild.textContent = ` Flash InkDeck ${profile.version}`;
   flashNote.textContent = profile.checkRevision ? 'Check your board revision before flashing. Back up its existing firmware/settings: this installs the InkDeck partition layout.' : "Chrome or Edge will ask you to choose the device's serial port.";
@@ -393,5 +414,10 @@ flashButton.addEventListener('click', flashSelectedDevice);
 
 setBrowserSupport();
 if (IS_LINUX) document.querySelector('#linux-guide').open = true;
-const requestedHardware = new URLSearchParams(window.location.search).get('hardware');
+if (testBuild) {
+  appCards.forEach((card) => {
+    if (testBuild.preselect.includes(card.dataset.app)) card.querySelector('input').checked = true;
+  });
+}
+const requestedHardware = testBuild ? testBuild.profile : pageParams.get('hardware');
 if (profiles[requestedHardware]) selectDevice(requestedHardware);

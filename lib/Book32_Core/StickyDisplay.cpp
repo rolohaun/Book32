@@ -6,6 +6,7 @@
 #include "Config.h"
 #include "GameViewport.h"
 #include "InkBoyDrive.h"
+#include <esp32-hal-spi.h>
 #include <esp_timer.h>
 #include "StickyGrayImage.h"
 #include <algorithm>
@@ -38,6 +39,7 @@ constexpr bool gameCommandAllowed(uint8_t command) {
            command == 0x22 ||                    // display update control 2
            command == 0x24 || command == 0x26 || // new / old image RAM
            command == 0x32 ||                    // volatile waveform LUT
+           command == 0x2C ||                    // volatile VCOM register (never 0x2A, its OTP)
            command == 0x3C ||                    // border waveform
            command == 0x44 || command == 0x45 || // RAM window
            command == 0x4E || command == 0x4F;   // RAM address
@@ -271,12 +273,34 @@ void StickyDisplay::setGameMode(bool active) {
         _gameRotation = getRotation() & 3;
         _video.setLandscape(GameViewport::landscape(_gameRotation));
         _gaming = _video.start(this);
+        // The full refresh before a game loaded the panel's own VCOM, and the
+        // next one after it loads that again: this lasts only for the game.
+        if (_gaming && _gameVcomSteps && _panelInfo.optionsRead) {
+            const uint8_t code = InkBoyDrive::vcomCode(_panelInfo.options[1], _gameVcomSteps);
+            gameCommandByte<0x2C>(code);
+            Serial.printf("StickyDisplay: game VCOM %.2f V (panel %.2f V)\n", InkBoyDrive::vcomVolts(code),
+                          InkBoyDrive::vcomVolts(_panelInfo.options[1]));
+        }
     } else {
         _video.stop();
         _gaming = false;
         // bb_epaper reloads the OTP waveform on its next refresh; make it full.
         _forceFullRefresh = true;
     }
+}
+
+int StickyDisplay::readVcomCode() {
+    if (_panelInfo.controller != StickyPanelInfo::SSD1677 || !gameWaitBusy()) return -1;
+    // Holding the transaction keeps the MicroSD card's driver off the bus
+    // while its pins are borrowed.
+    SPI.beginTransaction(SPISettings(GAME_SPI_HZ, MSBFIRST, SPI_MODE0));
+    digitalWrite(SD_CS, HIGH);
+    uint8_t options[StickyPanelInfo::OPTION_BYTES];
+    const bool ok = StickyPanelInfo::readOptions(options);
+    spiAttachSCK(SPI.bus(), EPD_SCK);
+    spiAttachMOSI(SPI.bus(), EPD_MOSI);
+    SPI.endTransaction();
+    return ok ? options[1] : -1;
 }
 
 // --- Live frames (gestures) --------------------------------------------------

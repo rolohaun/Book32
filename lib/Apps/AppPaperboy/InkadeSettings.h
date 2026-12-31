@@ -18,6 +18,7 @@ struct Active {
     InkBoyDrive::Settings video = InkBoyDrive::DEFAULT_SETTINGS;
     String preset[2] = {"Default", "Default"};  // per mode
     bool modified[2] = {false, false};
+    int vcomSteps = 0;  // games' VCOM, 0.1 V steps from the panel's own; both modes
 };
 struct PresetFile { String name, path; };
 

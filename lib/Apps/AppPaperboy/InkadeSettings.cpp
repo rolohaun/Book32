@@ -127,6 +127,7 @@ bool load(Active& active) {
     Settings& v = active.video;
     v.mode = !strcmp(doc["mode"] | "", "dithered") ? MODE_DITHERED : MODE_GRAYSCALE;
     v.showFps = doc["show_fps"] | v.showFps;
+    active.vcomSteps = std::max(-VCOM_STEPS_MAX, std::min(VCOM_STEPS_MAX, doc["game_vcom_steps"] | 0));
     readDithered(doc["dithered"], v);
     readGray(doc["grayscale"], v);
     for (int m = 0; m < 2; ++m) {
@@ -145,6 +146,7 @@ bool save(const Active& active) {
     doc["format"] = "inkade-inkboy-v1";
     doc["mode"] = MODE_NAMES[v.mode == MODE_GRAYSCALE ? 1 : 0];
     doc["show_fps"] = v.showFps;
+    doc["game_vcom_steps"] = active.vcomSteps;
     writeDithered(doc.createNestedObject("dithered"), v);
     writeGray(doc.createNestedObject("grayscale"), v);
     JsonObject presets = doc.createNestedObject("presets");

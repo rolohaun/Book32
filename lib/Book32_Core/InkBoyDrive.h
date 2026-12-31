@@ -480,6 +480,19 @@ inline void panelMasksToPlanes(const uint8_t* black, const uint8_t* white, uint8
     }
 }
 
+// --- Game VCOM ------------------------------------------------------------------
+// Not from InkBoy. Panels carry their own VCOM for the factory waveforms; games
+// may use another, in steps of 0.1 V (4 codes of register 0x2C; a higher code is
+// more negative). Positive steps go toward zero.
+constexpr int VCOM_STEPS_MAX = 10;
+inline uint8_t vcomCode(uint8_t panel, int steps) {
+    if (steps > VCOM_STEPS_MAX) steps = VCOM_STEPS_MAX;
+    if (steps < -VCOM_STEPS_MAX) steps = -VCOM_STEPS_MAX;
+    const int code = int(panel) - steps * 4;
+    return uint8_t(code < 0x08 ? 0x08 : code > 0xA0 ? 0xA0 : code);  // -0.2 .. -4.0 V
+}
+inline float vcomVolts(uint8_t code) { return code * -0.025f; }
+
 // --- Pacing (fast_display.h) ---------------------------------------------------
 constexpr int64_t IMAGE_PERIOD_US = 33334;
 inline int64_t drivePeriodUs(bool gray) { return gray ? 15000 : 30000; }

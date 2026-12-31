@@ -480,32 +480,6 @@ inline void panelMasksToPlanes(const uint8_t* black, const uint8_t* white, uint8
     }
 }
 
-// --- Transition test (gray_motion.c) -----------------------------------------
-// Four bands (K, D, L, W from the top), three 12-pixel rectangles of the other
-// shades each, held for 1 s, moving left to right over 5 s, then 1 s at the
-// right end. Peanut shades (0 white .. 3 black).
-constexpr int64_t MOTION_TRAVEL_US = 5000000, MOTION_LEAD_US = 1000000, MOTION_CYCLE_US = 6000000;
-constexpr unsigned MOTION_WIDTH = 12, MOTION_MAX_X = SOURCE_W - MOTION_WIDTH;
-inline unsigned motionX(int64_t elapsed) {
-    if (elapsed < MOTION_LEAD_US) return 0;
-    const int64_t phase = (elapsed - MOTION_LEAD_US) % MOTION_CYCLE_US;
-    if (phase >= MOTION_TRAVEL_US) return MOTION_MAX_X;
-    return unsigned(phase * MOTION_MAX_X / MOTION_TRAVEL_US);
-}
-inline unsigned motionPatch(unsigned background, unsigned lane) { return lane < background ? lane : lane + 1; }
-inline void motionRender(uint8_t* shades, unsigned x) {
-    if (x > MOTION_MAX_X) x = MOTION_MAX_X;
-    for (unsigned bg = 0; bg < 4; ++bg) {
-        // InkBoy band bg shows K D L W = bg; Peanut shade = 3 - bg.
-        memset(shades + bg * 36 * SOURCE_W, 3 - bg, 36 * SOURCE_W);
-        for (unsigned lane = 0; lane < 3; ++lane) {
-            const uint8_t shade = 3 - motionPatch(bg, lane);
-            for (unsigned y = bg * 36 + lane * 12 + 2; y < bg * 36 + lane * 12 + 10; ++y)
-                memset(shades + y * SOURCE_W + x, shade, MOTION_WIDTH);
-        }
-    }
-}
-
 // --- Pacing (fast_display.h) ---------------------------------------------------
 constexpr int64_t IMAGE_PERIOD_US = 33334;
 inline int64_t drivePeriodUs(bool gray) { return gray ? 15000 : 30000; }

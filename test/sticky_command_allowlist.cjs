@@ -42,4 +42,22 @@ for (const command of OTP) {
   assert(!new RegExp(`<${hex}>`, 'i').test(source), `OTP command ${hex} must not be sent`);
 }
 
-console.log(`Sticky command allowlist PASS: ${uses} checked command uses, no OTP commands`);
+// The panel probe (StickyPanelInfo) runs before the driver and only reads.
+const probe = fs.readFileSync(path.join(__dirname, '../lib/Book32_Core/StickyPanelInfo.cpp'), 'utf8');
+const PROBE = new Set([0x12, 0x18, 0x1B, 0x20, 0x22, 0x2D, 0x2E, 0x70]);
+const probeList = probe.match(/constexpr bool probeCommandAllowed\(uint8_t command\) \{([\s\S]*?)\n\}/);
+assert(probeList, 'probeCommandAllowed() not found');
+const probeListed = new Set([...probeList[1].matchAll(/command == (0x[0-9A-Fa-f]{2})/g)].map(m => parseInt(m[1], 16)));
+assert.deepStrictEqual([...probeListed].sort(), [...PROBE].sort(), 'probe allowlist changed: review it here too');
+let probeUses = 0;
+for (const m of probe.matchAll(/(?:send|sendByte|receive)<(0x[0-9A-Fa-f]{2})>/g)) {
+  assert(PROBE.has(parseInt(m[1], 16)), `probe command ${m[1]} is not allowed`);
+  ++probeUses;
+}
+assert(probeUses >= 7, 'expected the probe to use the checked command helpers');
+// 0x22's only sequence loads settings; it never displays (bit 2) or powers the panel (bit 6).
+assert.deepStrictEqual([...probe.matchAll(/<0x22>\(([^)]*)\)/g)].map(m => m[1]), ['LOAD_ONLY']);
+const loadOnly = parseInt(probe.match(/LOAD_ONLY = (0x[0-9A-Fa-f]{2})/)[1], 16);
+assert.strictEqual(loadOnly & 0x44, 0, 'the probe must not drive the panel');
+
+console.log(`Sticky command allowlist PASS: ${uses + probeUses} checked command uses, no OTP commands`);

@@ -144,16 +144,14 @@ private:
     unsigned long _fpsAt = 0;
     void countFps(bool fresh);
 #if INKADE_INKBOY_VIDEO
-    // Display settings and transition test (Sticky). See AppPaperboyDisplay.cpp.
-    enum Screen : uint8_t { SCREEN_LIBRARY, SCREEN_SETTINGS, SCREEN_TEST };
-    enum SettingsPage : uint8_t { PAGE_MAIN, PAGE_DOSES, PAGE_HOLDS, PAGE_ROUTES, PAGE_PRESETS };
+    // Display settings (Sticky). See AppPaperboyDisplay.cpp.
+    enum Screen : uint8_t { SCREEN_LIBRARY, SCREEN_SETTINGS };
+    enum SettingsPage : uint8_t { PAGE_MAIN, PAGE_PRESETS };
     Screen _screen = SCREEN_LIBRARY;
     SettingsPage _settingsPage = PAGE_MAIN;
     InkadeSettings::Active _display;
     std::vector<InkadeSettings::PresetFile> _presets;
     String _settingsMessage;
-    bool _testPaused = false;
-    int64_t _testStarted = 0, _testFrozen = 0;  // esp_timer microseconds
     std::vector<int> settingsRows() const;
     String rowLabel(int id) const;
     String rowValue(int id) const;
@@ -163,11 +161,6 @@ private:
     void openSettings();
     void paintSettings();
     void settingsTap(uint16_t x, uint16_t y);
-    void startTest();
-    void stopTest();
-    void paintTest();
-    void testTap(uint16_t x, uint16_t y);
-    void drawTest();
     // InkBoy's display loop (game_session_play): 33.3 ms image clock, scans
     // only for a new image or remaining drive, analog off after 750 ms idle.
     void drawStickyGame();

@@ -83,6 +83,11 @@ void StickyDisplay::init(uint32_t, bool, uint16_t, bool) {
     pinMode(SD_CS, OUTPUT);
     digitalWrite(SD_CS, HIGH);
 
+    // Ask the controller about itself while nothing else uses the bus (the
+    // MicroSD card is mounted later), then hand the pins back to SPI.
+    SPI.end();
+    _panelInfo.read();
+    for (const String& line : _panelInfo.lines()) Serial.println("Display: " + line);
     SPI.begin(EPD_SCK, EPD_MISO, EPD_MOSI, EPD_CS);
     _panel.initIO(EPD_DC, EPD_RST, EPD_BUSY, EPD_CS, EPD_MOSI, EPD_SCK, 8000000);
     _panel.setBuffer(getBuffer());

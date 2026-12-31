@@ -239,11 +239,8 @@ void AppPaperboy::saveFrameRate() {
     Serial.printf("Inkade: %s fps\n", _fpsCap30 ? "30" : "60");
 }
 
-// A game (and the Sticky's transition test) needs the full clock throughout.
+// A game needs the full clock throughout.
 bool AppPaperboy::allowsIdleCpu() {
-#if INKADE_INKBOY_VIDEO
-    if (_screen == SCREEN_TEST) return false;
-#endif
     return !_playing;
 }
 
@@ -414,9 +411,6 @@ void AppPaperboy::countFps(bool fresh) {
     if (now - _fpsAt >= 1000) {
         _fpsShown = uint8_t(std::min<unsigned long>(99, _fpsCount * 1000UL / (now - _fpsAt)));
         _fpsCount = 0; _fpsAt = now;
-#if INKADE_INKBOY_VIDEO
-        if (_screen == SCREEN_TEST) Serial.printf("Inkade test: %u fps\n", unsigned(_fpsShown.load()));
-#endif
     }
 }
 
@@ -667,7 +661,6 @@ void AppPaperboy::keyAction(InputAction a) {
 void AppPaperboy::back() {
     if (_controls) { controlsBack(); return; }
 #if INKADE_INKBOY_VIDEO
-    if (_screen == SCREEN_TEST) { stopTest(); return; }
     if (_screen == SCREEN_SETTINGS) {
         if (_settingsPage != PAGE_MAIN) _settingsPage = PAGE_MAIN;
         else _screen = SCREEN_LIBRARY;
@@ -820,7 +813,6 @@ void AppPaperboy::tap(uint16_t x, uint16_t y) {
     if (_controls) { controlsTap(x, y); return; }
 #if INKADE_INKBOY_VIDEO
     if (_screen == SCREEN_SETTINGS) { settingsTap(x, y); return; }
-    if (_screen == SCREEN_TEST) { testTap(x, y); return; }
     if (!_playing && !_paused && y < 60 && x >= InkBoyLibraryUi::SETTINGS_X) { openSettings(); return; }
 #endif
     if (!_playing && !_paused && InkBoyLibraryUi::controlsAt(x, y)) { openControls(); return; }
@@ -892,7 +884,20 @@ void AppPaperboy::tap(uint16_t x, uint16_t y) {
         const int gy = _nesVideo ? (land ? NesViewport::LY : NesViewport::Y) : (land ? GameViewport::LY : GameViewport::Y);
         if (_nesVideo ? inside(x,y,gx,gy,NesViewport::W,NesViewport::H) :
                         inside(x,y,gx,gy,GameViewport::W,GameViewport::H)) {
+#if INKADE_INKBOY_VIDEO
+            // The Sticky's per-pixel drive has no cleaning scan: hold the game
+            // while a full refresh cleans the whole panel, then carry on.
+            if (_coreFault) return;
+            _playing = false; _buttons = 0;
+            if (_task) xTaskNotifyGive(_task);
+            DisplayMgr::getInstance().getDisplay().setGameMode(false);
+            xSemaphoreTake(_mutex, portMAX_DELAY); // Wait for a complete core frame.
+            xSemaphoreGive(_mutex);
+            stopAudio();
+            resumeGame();
+#else
             _forceClean = true;
+#endif
             return;
         }
 #if defined(BOARD_METALIO_EINK4_PLUS)
@@ -1206,7 +1211,6 @@ void AppPaperboy::paintPause() {
 void AppPaperboy::draw() {
     auto& d = DisplayMgr::getInstance().getDisplay();
 #if INKADE_INKBOY_VIDEO
-    if (_screen == SCREEN_TEST) { drawTest(); return; }
     if (_playing) { drawStickyGame(); return; }
 #endif
     if (_playing) {

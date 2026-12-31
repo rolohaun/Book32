@@ -6,6 +6,7 @@
 #include <bb_epaper.h>
 #include <SPI.h>
 #include "InkBoyVideo.h"
+#include "StickyPanelInfo.h"
 
 // GFX-compatible adapter for the Sticky's native-landscape SSD1677 panel.
 // InkDeck keeps one 800x480 framebuffer, so existing GFX font and bitmap code
@@ -32,6 +33,8 @@ public:
     void quickRefresh() { if (quickRefreshOk()) refresh(true); }
     void clearScreen(uint8_t value = 0xFF);
     void hibernate();
+    // The controller and panel, as read at start.
+    const StickyPanelInfo& panelInfo() const { return _panelInfo; }
 
     // Inkade fast video: a port of kuslota/InkBoy's display drive
     // (InkBoyDrive.h) on the game window; the rest of the screen is untouched.
@@ -74,6 +77,7 @@ public:
 
 private:
     BBEPAPER _panel;
+    StickyPanelInfo _panelInfo;
     uint8_t* _previousBuffer = nullptr;
     bool _partialWindow = false;
     bool _pagePending = false;

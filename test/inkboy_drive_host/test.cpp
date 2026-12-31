@@ -140,19 +140,10 @@ int main() {
     assert(wakeTime(0, 10, 100, true, 95) == 100);   // it does not: wait for the image
     assert(wakeTime(0, 10, 100, false, 50) == 100);
 
-    // Transition test pattern: bands K D L W, lanes of the other shades.
-    motionRender(shades.data(), 0);
-    for (unsigned bg = 0; bg < 4; ++bg) {
-        assert(shades[(bg * 36) * SOURCE_W + 100] == 3 - bg);
-        for (unsigned lane = 0; lane < 3; ++lane)
-            assert(shades[(bg * 36 + lane * 12 + 2) * SOURCE_W] == 3 - motionPatch(bg, lane));
-    }
-    assert(motionX(MOTION_LEAD_US + MOTION_TRAVEL_US + 1) == MOTION_MAX_X);
-
     Settings s = DEFAULT_SETTINGS;
     sanitize(s);
     assert(s.mode == MODE_GRAYSCALE && s.blackPulses == 8 && s.holds == 0xc667 && s.immediate);
 
-    puts("InkBoy drive PASS: dithered counters, gray doses, pair/hold, plan order, Bayer, image clock, test pattern");
+    puts("InkBoy drive PASS: dithered counters, gray doses, pair/hold, plan order, Bayer, image clock");
     return 0;
 }

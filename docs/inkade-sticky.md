@@ -31,10 +31,10 @@ section of `lib/Book32_Core/StickyDisplay.cpp`.
   slots. Scans start at least 30 ms (dithered) or 15 ms (grayscale) apart; in
   pair mode a pair counts as one 30 ms slot. The analog supply is switched off
   after 750 ms without changes.
-- **Settings and presets.** Mode, dithered black/white pulses, the dose table,
-  hold flags, retarget dose, scans per frame, pair hold mode, history and the
-  six round-trip routes; Show FPS; and the transition test (four bands with
-  moving rectangles). Presets use InkBoy's `inkboy-preset-v1` JSON in
+- **Settings and presets.** Mode, dithered black/white pulses and Show FPS are
+  on the Display page. The grayscale tuning (dose table, hold flags, retarget
+  dose, scans per frame, pair hold mode, history) has no menu: it comes from
+  presets or the USB serial commands below. Presets use InkBoy's `inkboy-preset-v1` JSON in
   `/inkboy/presets/dithered/` and `/inkboy/presets/grayscale/`, so InkBoy
   presets can be copied straight onto the card.
 
@@ -53,8 +53,19 @@ updates per second in dithered mode and about 17 in grayscale pair mode
 
 ## Settings
 
-Open **Inkade > Display >**. Changes apply the next time a game starts or the
-transition test opens, and are saved in `/inkade/settings.json`.
+Open **Inkade > Display >**. Changes apply the next time a game starts, and are
+saved in `/inkade/settings.json`.
+
+During a game, a tap on the picture holds the game for about two seconds while
+a full refresh cleans the whole screen.
+
+The bottom of the page shows the panel information, read from the display
+controller at every start (`StickyPanelInfo`; also in the serial log and
+`show`). A photo of it tells hardware apart in a ghosting report: the driver
+(SSD1677, or SSD2677 on units from about November 2026), the factory waveform
+version, VCOM, mode bytes and panel ID stored in the controller, and its
+temperature at the start. InkDeck cannot draw on an SSD2677 yet; there, only
+the serial log shows it.
 
 ## USB serial commands (development)
 

@@ -1,5 +1,4 @@
-// Inkade on the Sticky: InkBoy's display loop, display settings, presets and
-// the transition test.
+// Inkade on the Sticky: InkBoy's display loop, display settings and presets.
 #include "TouchFeedback.h"
 #include "AppPaperboy.h"
 #include "AppHeader.h"
@@ -16,33 +15,21 @@ using namespace InkBoyDrive;
 constexpr int LEFT = 20, WIDTH = 440, ROW_Y = 124, ROW_H = 46, ROW_STEP = 50, MAX_ROWS = 13;
 constexpr int MINUS_X = 280, PLUS_X = 416, BUTTON_W = 44;
 constexpr int MESSAGE_Y = 784;
+constexpr int INFO_Y = 500, INFO_STEP = 28;  // below the Display page's seven rows at most
 static_assert(ROW_Y + MAX_ROWS * ROW_STEP <= MESSAGE_Y, "rows fit above the message line");
 
-// Row ids. Doses, holds, routes and preset files add an index to their base.
+// Row ids. Preset files add an index to their base. The grayscale drive's own
+// tuning (doses, holds, history...) comes from presets or USB serial only.
 enum : int {
-    R_MODE, R_SHOW_FPS, R_PRESET, R_BLACK, R_WHITE, R_RETARGET, R_SCANS, R_PAIR, R_HISTORY,
-    R_DOSES, R_HOLDS, R_ROUTES, R_TEST, R_RESET, R_SCREEN,
-    R_DOSE = 100,          // + transition index 0..11
-    R_HOLD = 150,          // + transition index 0..11
-    R_RETURN = 200,        // + route
-    R_REVERSE = 300,       // + route
+    R_MODE, R_SHOW_FPS, R_PRESET, R_BLACK, R_WHITE, R_RESET, R_SCREEN,
     R_PRESET_DEFAULT = 400, R_PRESET_SAVE_NEW, R_PRESET_SAVE,
     R_PRESET_FILE = 500,   // + file index
 };
 constexpr char SHADE[4] = {'K', 'D', 'L', 'W'};  // InkBoy order
-constexpr const char* SHADE_NAMES[4] = {"Black", "Dark", "Light", "White"};
-constexpr const char* HISTORY_LABELS[4] = {"Off", "Returns", "Reversals", "Both"};
 constexpr const char* ROUTE_LABELS[ROUTES] = {"L>K>L", "D>K>D", "D>W>D", "L>W>L", "D>L>D", "L>D>L"};
 constexpr unsigned MAX_PRESET_ROWS = 9;
 // The Screen row (how games are shown; the menus stay portrait).
 constexpr const char* SCREEN_NAMES[3] = {"Portrait", "Landscape", "Landscape, flipped"};
-
-// Transition `t` (0..11) as (from, to), grouped by starting shade.
-void transition(int t, int& from, int& to) {
-    from = t / 3;
-    const int k = t % 3;
-    to = k < from ? k : k + 1;
-}
 
 void text(Book32Display& d, const String& s, int x, int y, int size = 2) {
     d.setFont(nullptr); d.setTextSize(size); d.setTextWrap(false); d.setTextColor(GxEPD_BLACK);
@@ -116,22 +103,11 @@ void AppPaperboy::drawStickyGame() {
 
 std::vector<int> AppPaperboy::settingsRows() const {
     std::vector<int> rows;
-    const bool gray = _display.video.mode == MODE_GRAYSCALE;
     switch (_settingsPage) {
     case PAGE_MAIN:
         rows = {R_SCREEN, R_MODE, R_SHOW_FPS, R_PRESET};
-        if (gray) rows.insert(rows.end(), {R_RETARGET, R_SCANS, R_PAIR, R_HISTORY, R_DOSES, R_HOLDS, R_ROUTES});
-        else rows.insert(rows.end(), {R_BLACK, R_WHITE});
-        rows.insert(rows.end(), {R_TEST, R_RESET});
-        break;
-    case PAGE_DOSES:
-        for (int t = 0; t < 12; ++t) rows.push_back(R_DOSE + t);
-        break;
-    case PAGE_HOLDS:
-        for (int t = 0; t < 12; ++t) rows.push_back(R_HOLD + t);
-        break;
-    case PAGE_ROUTES:
-        for (int r = 0; r < ROUTES; ++r) { rows.push_back(R_RETURN + r); rows.push_back(R_REVERSE + r); }
+        if (_display.video.mode == MODE_DITHERED) rows.insert(rows.end(), {R_BLACK, R_WHITE});
+        rows.push_back(R_RESET);
         break;
     case PAGE_PRESETS:
         rows.push_back(R_PRESET_DEFAULT);
@@ -145,8 +121,7 @@ std::vector<int> AppPaperboy::settingsRows() const {
 }
 
 bool AppPaperboy::rowIsAction(int id) const {
-    return id == R_SCREEN || id == R_PRESET || id == R_DOSES || id == R_HOLDS || id == R_ROUTES || id == R_TEST || id == R_RESET ||
-           id >= R_PRESET_DEFAULT;
+    return id == R_SCREEN || id == R_PRESET || id == R_RESET || id >= R_PRESET_DEFAULT;
 }
 
 String AppPaperboy::rowLabel(int id) const {
@@ -158,24 +133,13 @@ String AppPaperboy::rowLabel(int id) const {
     case R_PRESET: return "Preset: " + _display.preset[mode] + (_display.modified[mode] ? "*" : "");
     case R_BLACK: return "Black pulses";
     case R_WHITE: return "White pulses";
-    case R_RETARGET: return "Retarget dose";
-    case R_SCANS: return "Scans/frame";
-    case R_PAIR: return "Pair hold mode";
-    case R_HISTORY: return "History";
-    case R_DOSES: return "Doses";
-    case R_HOLDS: return "Hold flags";
-    case R_ROUTES: return "History / selective";
-    case R_TEST: return "Transition test";
     case R_RESET: return "Restore default";
     case R_PRESET_DEFAULT: return "Load Default";
     case R_PRESET_SAVE_NEW: return "Save as new";
     case R_PRESET_SAVE: return "Save over " + _display.preset[mode];
     }
     if (id >= R_PRESET_FILE) return "Load " + _presets[id - R_PRESET_FILE].name;
-    if (id >= R_REVERSE) return String(ROUTE_LABELS[id - R_REVERSE]) + " reverse";
-    if (id >= R_RETURN) return String(ROUTE_LABELS[id - R_RETURN]) + " completed";
-    int from, to; transition((id >= R_HOLD ? id - R_HOLD : id - R_DOSE), from, to);
-    return String(SHADE_NAMES[from]) + " > " + SHADE_NAMES[to];
+    return "";
 }
 
 String AppPaperboy::rowValue(int id) const {
@@ -185,27 +149,8 @@ String AppPaperboy::rowValue(int id) const {
     case R_SHOW_FPS: return v.showFps ? "On" : "Off";
     case R_BLACK: return String(v.blackPulses);
     case R_WHITE: return String(v.whitePulses);
-    case R_RETARGET: return String(retargetPercent(v.gray)) + "%";
-    case R_SCANS: return v.immediate ? String("Pair") : v.gray.scanPolicy ? String("1") : String("Auto");
-    case R_PAIR: return v.immediate ? "On" : "Off";
-    case R_HISTORY: return HISTORY_LABELS[v.adaptive.historyMode & 3];
     }
-    if (id >= R_PRESET_DEFAULT) return "";
-    if (id >= R_REVERSE) {
-        const uint8_t p = v.adaptive.reversePercent[id - R_REVERSE];
-        return p ? String(p) + "%" : String("Base");
-    }
-    if (id >= R_RETURN) {
-        const int r = v.adaptive.returnDelta[id - R_RETURN];
-        return r > 0 ? "+" + String(r) : String(r);
-    }
-    int from, to;
-    if (id >= R_HOLD) {
-        transition(id - R_HOLD, from, to);
-        return v.holds & (1u << (from * 4 + to)) ? "On" : "Off";
-    }
-    transition(id - R_DOSE, from, to);
-    return String(v.gray.dose[from][to]);
+    return "";
 }
 
 void AppPaperboy::changeRow(int id, int delta) {
@@ -230,14 +175,6 @@ void AppPaperboy::changeRow(int id, int delta) {
         return;
     case R_BLACK: v.blackPulses = step<uint8_t>(v.blackPulses, delta, 1, DITHER_PULSES_MAX); break;
     case R_WHITE: v.whitePulses = step<uint8_t>(v.whitePulses, delta, 1, DITHER_PULSES_MAX); break;
-    case R_RETARGET: v.gray.retargetGain = step<uint8_t>(v.gray.retargetGain, delta, 0, 4); break;
-    case R_SCANS: v.gray.scanPolicy = !v.gray.scanPolicy; break;  // no effect in pair hold mode
-    case R_PAIR: v.immediate = !v.immediate; break;
-    case R_HISTORY: v.adaptive.historyMode = (v.adaptive.historyMode + (delta < 0 ? 3 : 1)) & 3; break;
-    case R_DOSES: _settingsPage = PAGE_DOSES; _redraw = true; return;
-    case R_HOLDS: _settingsPage = PAGE_HOLDS; _redraw = true; return;
-    case R_ROUTES: _settingsPage = PAGE_ROUTES; _redraw = true; return;
-    case R_TEST: startTest(); return;
     case R_RESET:
     case R_PRESET_DEFAULT: {
         const bool fps = v.showFps;
@@ -286,20 +223,6 @@ void AppPaperboy::changeRow(int id, int delta) {
         settingsChanged(false);
         return;
     }
-    if (id >= R_REVERSE) {
-        uint8_t& p = v.adaptive.reversePercent[id - R_REVERSE];
-        const int next = (p ? p : 25) + delta * 25;  // Base sits below 50%
-        p = next < 50 ? 0 : uint8_t(next > 200 ? 200 : next);
-    } else if (id >= R_RETURN) {
-        int8_t& r = v.adaptive.returnDelta[id - R_RETURN];
-        r = step<int8_t>(r, delta, -3, 3);
-    } else if (id >= R_HOLD) {
-        int from, to; transition(id - R_HOLD, from, to);
-        v.holds ^= uint16_t(1u << (from * 4 + to));
-    } else if (id >= R_DOSE) {
-        int from, to; transition(id - R_DOSE, from, to);
-        v.gray.dose[from][to] = step<uint8_t>(v.gray.dose[from][to], delta, 1, GRAY_DOSE_MAX);
-    }
     settingsChanged(true);
 }
 
@@ -327,15 +250,12 @@ void AppPaperboy::paintSettings() {
     auto& d = DisplayMgr::getInstance().getDisplay();
     d.setGameMode(false);
     d.setFullWindow(); d.fillScreen(GxEPD_WHITE);
-    const char* titles[] = {"Display", "Doses", "Hold flags", "History", "Presets"};
+    const char* titles[] = {"Display", "Presets"};
     AppHeader::drawButton(d, AppHeader::BACK);  // to Inkade's library, or the Display page
     text(d, titles[_settingsPage], LEFT, 70, 3);
     const char* notes[] = {
         _display.video.mode == MODE_GRAYSCALE ? "Fast grayscale: shades by partial drive doses." :
                                                 "Fast dithered: four shades as a 4x4 Bayer pattern.",
-        "Pulses for each change of shade (1-12).",
-        "On: stop right after the drive scan (pair hold mode).",
-        "Corrections for a pixel that returns to its shade.",
         "InkBoy presets in /inkboy/presets on the card"};
     text(d, notes[_settingsPage], LEFT, 104, 1);
     const std::vector<int> rows = settingsRows();
@@ -357,6 +277,15 @@ void AppPaperboy::paintSettings() {
             centered(d, rowValue(id), MINUS_X + BUTTON_W, PLUS_X - MINUS_X - BUTTON_W, y + (ROW_H - 16) / 2);
         }
     }
+    if (_settingsPage == PAGE_MAIN) {
+        // The hardware, for reports: a photo of this page tells panels apart.
+        int y = INFO_Y;
+        d.drawFastHLine(LEFT, y, WIDTH, GxEPD_BLACK);
+        text(d, "Panel information", LEFT, y + 14);
+        y += 46;
+        for (const String& line : d.panelInfo().lines()) { text(d, line, LEFT, y); y += INFO_STEP; }
+        text(d, "InkDeck " SYSTEM_VERSION, LEFT, y);
+    }
     if (!_settingsMessage.isEmpty()) centered(d, _settingsMessage, LEFT, WIDTH, MESSAGE_Y, 1);
     else if (_settingsPage == PAGE_MAIN)
         centered(d, "Experimental drive: may cause image retention.", LEFT, WIDTH, MESSAGE_Y, 1);
@@ -376,109 +305,7 @@ void AppPaperboy::settingsTap(uint16_t x, uint16_t y) {
     changeRow(id, x >= MINUS_X - 8 && x < MINUS_X + BUTTON_W + 8 ? -1 : 1);
 }
 
-// --- Transition test (InkBoy gray_motion) ------------------------------------------
-
-void AppPaperboy::startTest() {
-    _screen = SCREEN_TEST;
-    _testPaused = false;
-    paintTest();
-    auto& d = DisplayMgr::getInstance().getDisplay();
-    d.setGameSettings(_display.video);
-    d.setGameMode(true);
-    _testStarted = esp_timer_get_time();
-    _nextImage = 0; _lastChange = _testStarted; _analogOn = true;
-    _forceClean = true;
-    _fpsCount = 0; _fpsAt = millis();
-    _redraw = false;
-}
-
-void AppPaperboy::stopTest() {
-    DisplayMgr::getInstance().getDisplay().setGameMode(false);
-    _screen = SCREEN_SETTINGS;
-    _redraw = true;
-}
-
-void AppPaperboy::paintTest() {
-    auto& d = DisplayMgr::getInstance().getDisplay();
-    d.setGameMode(false);
-    d.setFullWindow(); d.fillScreen(GxEPD_WHITE);
-    AppHeader::drawButton(d, AppHeader::BACK);  // to the Display page
-    using GameViewport::X; using GameViewport::Y;
-    constexpr int BAND_PX = 36 * GameViewport::SCALE;
-    for (int band = 0; band < 4; ++band) {
-        const int top = Y + band * BAND_PX;
-        text(d, String(SHADE[band]), X - 30, top + BAND_PX / 2 - 8);
-        for (int lane = 0; lane < 3; ++lane)
-            text(d, String(SHADE[motionPatch(band, lane)]), X + GameViewport::W + 12,
-                 top + (lane * 12 + 2) * GameViewport::SCALE + 4, 1);
-    }
-    d.drawRect(X - 2, Y - 2, GameViewport::W + 4, GameViewport::H + 4, GxEPD_BLACK);
-    const int y = Y + GameViewport::H + 24;
-    text(d, "Transition test", LEFT, y, 3);
-    text(d, _display.video.mode == MODE_GRAYSCALE ? "Fast grayscale" : "Fast dithered", LEFT, y + 40);
-    text(d, "Each rectangle should match the shade named at", LEFT, y + 76, 1);
-    text(d, "the right, and leave no trail behind.", LEFT, y + 92, 1);
-    text(d, "Tap the picture to pause or resume.", LEFT, y + 116, 1);
-    const int buttonY = y + 150;
-    d.drawRoundRect(LEFT, buttonY, 210, 64, 8, GxEPD_BLACK);
-    d.drawRoundRect(LEFT + 230, buttonY, 210, 64, 8, GxEPD_BLACK);
-    TouchFeedback::add(LEFT, buttonY, 210, 64, 8);
-    TouchFeedback::add(LEFT + 230, buttonY, 210, 64, 8);
-    centered(d, "Replay", LEFT, 210, buttonY + 24);
-    centered(d, "Clean", LEFT + 230, 210, buttonY + 24);
-    d.refresh(false);
-}
-
-void AppPaperboy::testTap(uint16_t x, uint16_t y) {
-    if (y < 60) { back(); return; }
-    using GameViewport::X; using GameViewport::Y;
-    const int64_t now = esp_timer_get_time();
-    if (x >= X && x < X + GameViewport::W && y >= Y && y < Y + GameViewport::H) {
-        _testPaused = !_testPaused;
-        if (_testPaused) _testFrozen = now - _testStarted;
-        else _testStarted = now - _testFrozen;
-        return;
-    }
-    const int buttonY = Y + GameViewport::H + 24 + 150;
-    if (y >= buttonY && y < buttonY + 64) {
-        if (x < LEFT + 220) { _testStarted = now; _testFrozen = 0; }
-        else {
-            // Clean: a full refresh re-establishes the panel reference.
-            const int64_t started = _testStarted, frozen = _testFrozen;
-            const bool paused = _testPaused;
-            startTest();
-            _testStarted = started; _testFrozen = frozen; _testPaused = paused;
-        }
-    }
-}
-
-void AppPaperboy::drawTest() {
-    auto& d = DisplayMgr::getInstance().getDisplay();
-    d.gameWaitSlot(_nextImage);
-    const int64_t now = esp_timer_get_time();
-    bool changed = false;
-    if (now >= _nextImage) {
-        motionRender(_workFrame, motionX(_testPaused ? _testFrozen : now - _testStarted));
-        packVideo(_latest);
-        changed = memcmp(_latest, _snapshot, packedBytes()) != 0 || _forceClean;
-        _forceClean = false;
-        std::swap(_snapshot, _latest);
-        _nextImage = InkBoyDrive::nextImage(_nextImage, now);
-    }
-    d.setGameFrame(_snapshot);
-    if (changed) _lastChange = now;
-    if (changed || d.gamePending()) {
-        d.refreshGame();
-        _analogOn = true;
-        countFps(changed);
-    }
-    if (!changed && !d.gamePending() && _analogOn && now - _lastChange >= InkBoyDrive::IDLE_POWER_OFF_US) {
-        d.gamePowerOff();
-        _analogOn = false;
-    }
-}
-
-// USB serial tuning, one setting per line (the same ranges as the menu):
+// USB serial tuning, one setting per line (ranges as in InkBoy):
 //   set mode gray|dither   set show_fps 0|1   set black N   set white N
 //   set dose KL N (from, to: K D L W)   set hold KL 0|1   set retarget 50..150
 //   set pair 0|1   set policy auto|one   set history 0..3
@@ -523,10 +350,9 @@ void AppPaperboy::serialSetting(const char* line) {
         ok = false;
     }
     if (!ok) { Serial.printf("Inkade: unknown command '%s'\n", line); return; }
-    if (strcmp(line, "show")) {
-        settingsChanged(modeSetting);
-        if (_screen == SCREEN_TEST) startTest();  // the new settings take effect
-    }
+    if (strcmp(line, "show")) settingsChanged(modeSetting);
+    else for (const String& info : DisplayMgr::getInstance().getDisplay().panelInfo().lines())
+        Serial.println("Display: " + info);
     Serial.printf("Inkade settings: %s, black %u white %u, retarget %u%%, pair %u, policy %s, holds 0x%04X, "
                   "history %u, fps %s\n", v.mode == MODE_GRAYSCALE ? "gray" : "dither", v.blackPulses,
                   v.whitePulses, retargetPercent(v.gray), v.immediate, v.gray.scanPolicy ? "one" : "auto",

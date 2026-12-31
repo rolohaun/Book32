@@ -48,8 +48,8 @@ public:
     bool refreshGame(bool = false, bool = true) { return _video.refresh(); }
     // Settings, applied the next time game mode starts.
     void setGameSettings(const InkBoyDrive::Settings& settings) { _video.setSettings(settings); }
-    // VCOM for games, in 0.1 V steps from the panel's own (InkBoyDrive::vcomCode);
-    // 0 leaves the panel's. Applied the next time game mode starts.
+    // VCOM for games, in 0.1 V steps from the automatic value
+    // (InkBoyDrive::gameVcomCode). Applied the next time game mode starts.
     void setGameVcom(int steps) { _gameVcomSteps = steps; }
     // Test hook: the VCOM register (0x2C) as the controller holds it now, or -1.
     int readVcomCode();

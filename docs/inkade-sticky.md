@@ -59,6 +59,14 @@ saved in `/inkade/settings.json`.
 During a game, a tap on the picture holds the game for about two seconds while
 a full refresh cleans the whole screen.
 
+**Game VCOM** is the reference voltage while a game runs. Each panel stores its
+own VCOM for the factory waveforms, and they differ: -2.5 V on one Sticky,
+-3.5 V on another. The game pulses turned the whole screen gray at -3.5 V and
+were clean at -2.5 V, on both. **Auto** therefore uses the panel's own value,
+but nothing more negative than -2.5 V (`gameVcomCode` in `InkBoyDrive.h`). The
+buttons move it in 0.1 V steps, at most 1 V either way. Only the controller's
+volatile register is written, and menus and books use the panel's own value.
+
 The bottom of the page shows the panel information, read from the display
 controller at every start (`StickyPanelInfo`; also in the serial log and
 `show`). A photo of it tells hardware apart in a ghosting report: the driver
@@ -74,7 +82,8 @@ At 115200 baud the Sticky accepts, one per line: `tap X Y`, `hold X Y MS`,
 `set show_fps 0|1`, `set black N`, `set white N`, `set dose KL N` (from, to as
 K/D/L/W), `set hold KL 0|1`, `set retarget 50..150`, `set pair 0|1`,
 `set policy auto|one`, `set history 0..3`, `set return LKL N`,
-`set reverse LKL N` (0 = base), `show`.
+`set reverse LKL N` (0 = base), `set vcom -10..10` (0.1 V steps from Auto),
+`show`. `vcom` also works during a game: it reads the VCOM register back.
 
 ## Safety
 

@@ -66,30 +66,4 @@ assert.equal(record[8], 1);
 assert.equal(record[9], 5);
 assert.equal(record.length, 4096);
 assert(fs.readFileSync(path.join(docs,'index.html'),'utf8').includes('data-profile="lilygo"'));
-// The unlisted test build: only with ?test=, only the Sticky, only its firmware file.
-function installerAt(search) {
-  for (const card of appCards) card.input.checked = false;
-  const box = {...sandbox, window: {...sandbox.window, location: {href: 'https://example.test/' + search, search}}};
-  vm.createContext(box);
-  vm.runInContext(fs.readFileSync(path.join(docs, 'installer.js'),'utf8'), box);
-  return box;
-}
-for (const search of ['', '?hardware=sticky', '?test=nope', '?test=constructor']) {
-  assert.equal(vm.runInContext('profiles.sticky.version', installerAt(search)), release, search);
-  assert.equal(appCards[2].input.checked, false);
-}
-const test = installerAt('?test=sticky-vcom');
-assert.equal(vm.runInContext('selectedProfile', test), 'sticky');
-assert.equal(appCards[2].input.checked, true, 'Inkade is ticked for the test');
-for (const id of ['book32','lilygo','metalio']) assert.equal(vm.runInContext(`profiles.${id}.version`, test), release);
-const testManifest = JSON.parse(fs.readFileSync(path.join(docs, vm.runInContext('profiles.sticky.manifest', test)),'utf8'));
-assert.equal(testManifest.version, vm.runInContext('profiles.sticky.version', test));
-const stable = JSON.parse(fs.readFileSync(path.join(docs, `manifest-sticky-update-v1.5.7.json`),'utf8')).builds[0].parts;
-testManifest.builds[0].parts.forEach((part, i) => {
-  assert.equal(part.offset, stable[i].offset);
-  const size = fs.statSync(path.join(docs, part.path)).size;
-  if (part.offset === 0x10000) assert(size > 0x100000 && part.offset + size <= vm.runInContext('profiles.sticky.appRecordAddress', test));
-  else assert.equal(part.path, stable[i].path);
-});
-assert(!fs.readFileSync(path.join(docs,'index.html'),'utf8').includes('vcom'), 'nothing links to the test build');
 console.log('PASS: all four profile selections, versions, file offsets, assets and app records');

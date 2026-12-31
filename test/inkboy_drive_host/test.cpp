@@ -140,10 +140,14 @@ int main() {
     assert(wakeTime(0, 10, 100, true, 95) == 100);   // it does not: wait for the image
     assert(wakeTime(0, 10, 100, false, 50) == 100);
 
-    // Game VCOM: 0.1 V steps from the panel's own, at most 1 V, within the chip's range.
-    assert(vcomCode(0x64, 0) == 0x64 && vcomCode(0x64, -10) == 0x8C && vcomCode(0x8C, 10) == 0x64);
-    assert(vcomCode(0x64, -50) == 0x8C && vcomCode(0x64, 50) == 0x3C);
-    assert(vcomCode(0x10, 10) == 0x08 && vcomCode(0xA0, -10) == 0xA0);
+    // Game VCOM: automatic is the panel's own, but no more negative than -2.5 V.
+    assert(gameVcomCode(0x64, 0) == 0x64 && gameVcomCode(0x8C, 0) == 0x64 && gameVcomCode(0x68, 0) == 0x64);
+    assert(gameVcomCode(0x60, 0) == 0x60 && gameVcomCode(0x30, 0) == 0x30);
+    // The user's 0.1 V steps count from there: at most 1 V, within the chip's range.
+    assert(gameVcomCode(0x64, -10) == 0x8C && gameVcomCode(0x8C, -10) == 0x8C && gameVcomCode(0x8C, 1) == 0x60);
+    assert(gameVcomCode(0x64, -50) == 0x8C && gameVcomCode(0x64, 50) == 0x3C && gameVcomCode(0x10, 10) == 0x08);
+    // A bad reading is never written.
+    for (int steps : {-10, 0, 10}) assert(gameVcomCode(0x00, steps) == 0x00 && gameVcomCode(0xFF, steps) == 0xFF);
     assert(vcomVolts(0x64) == -2.5f && vcomVolts(0x8C) == -3.5f);
 
     Settings s = DEFAULT_SETTINGS;

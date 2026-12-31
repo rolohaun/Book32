@@ -152,9 +152,9 @@ String AppPaperboy::rowValue(int id) const {
     case R_BLACK: return String(v.blackPulses);
     case R_WHITE: return String(v.whitePulses);
     case R_VCOM: {
-        if (!_display.vcomSteps) return "Panel";
+        if (!_display.vcomSteps) return "Auto";
         const uint8_t panel = DisplayMgr::getInstance().getDisplay().panelInfo().options[1];
-        return String(vcomVolts(vcomCode(panel, _display.vcomSteps)), 1) + "V";
+        return String(vcomVolts(gameVcomCode(panel, _display.vcomSteps)), 1) + "V";
     }
     }
     return "";
@@ -183,7 +183,7 @@ void AppPaperboy::changeRow(int id, int delta) {
     case R_BLACK: v.blackPulses = step<uint8_t>(v.blackPulses, delta, 1, DITHER_PULSES_MAX); break;
     case R_WHITE: v.whitePulses = step<uint8_t>(v.whitePulses, delta, 1, DITHER_PULSES_MAX); break;
     case R_VCOM:
-        // + goes toward zero. The panel's own value stays the middle.
+        // + goes toward zero. Auto stays the middle.
         _display.vcomSteps = step<int>(_display.vcomSteps, delta, -VCOM_STEPS_MAX, VCOM_STEPS_MAX);
         settingsChanged(false);
         return;
@@ -323,7 +323,7 @@ void AppPaperboy::settingsTap(uint16_t x, uint16_t y) {
 //   set mode gray|dither   set show_fps 0|1   set black N   set white N
 //   set dose KL N (from, to: K D L W)   set hold KL 0|1   set retarget 50..150
 //   set pair 0|1   set policy auto|one   set history 0..3
-//   set vcom -10..10 (0.1 V steps from the panel's)   vcom (reads the register)
+//   set vcom -10..10 (0.1 V steps from Auto)   vcom (reads the register)
 //   set return LKL N   set reverse LKL N (0 = base)   show
 void AppPaperboy::serialSetting(const char* line) {
     Settings& v = _display.video;

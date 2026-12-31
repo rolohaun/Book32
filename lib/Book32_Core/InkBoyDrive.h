@@ -481,15 +481,22 @@ inline void panelMasksToPlanes(const uint8_t* black, const uint8_t* white, uint8
 }
 
 // --- Game VCOM ------------------------------------------------------------------
-// Not from InkBoy. Panels carry their own VCOM for the factory waveforms; games
-// may use another, in steps of 0.1 V (4 codes of register 0x2C; a higher code is
-// more negative). Positive steps go toward zero.
+// Not from InkBoy. Each panel carries its own VCOM for the factory waveforms, in
+// register 0x2C's codes: 4 per 0.1 V, higher is more negative. Games on a -3.5 V
+// panel turned the whole screen gray; -2.5 V cleaned it, and a -2.5 V panel driven
+// at -3.5 V turned gray the same way. So games go no further than -2.5 V, and
+// a panel that is less negative keeps its own.
+constexpr uint8_t VCOM_CODE_MIN = 0x08, VCOM_CODE_MAX = 0xA0;  // -0.2 .. -4.0 V
+constexpr uint8_t VCOM_GAME_LIMIT = 0x64;                      // -2.5 V
 constexpr int VCOM_STEPS_MAX = 10;
-inline uint8_t vcomCode(uint8_t panel, int steps) {
+// steps: the user's correction to the automatic value, 0.1 V each, + toward zero.
+// A panel code outside the chip's range is a bad reading: it is returned as it is.
+inline uint8_t gameVcomCode(uint8_t panel, int steps) {
+    if (panel < VCOM_CODE_MIN || panel > VCOM_CODE_MAX) return panel;
     if (steps > VCOM_STEPS_MAX) steps = VCOM_STEPS_MAX;
     if (steps < -VCOM_STEPS_MAX) steps = -VCOM_STEPS_MAX;
-    const int code = int(panel) - steps * 4;
-    return uint8_t(code < 0x08 ? 0x08 : code > 0xA0 ? 0xA0 : code);  // -0.2 .. -4.0 V
+    const int code = int(panel > VCOM_GAME_LIMIT ? VCOM_GAME_LIMIT : panel) - steps * 4;
+    return uint8_t(code < VCOM_CODE_MIN ? VCOM_CODE_MIN : code > VCOM_CODE_MAX ? VCOM_CODE_MAX : code);
 }
 inline float vcomVolts(uint8_t code) { return code * -0.025f; }
 

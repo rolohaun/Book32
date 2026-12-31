@@ -275,11 +275,12 @@ void StickyDisplay::setGameMode(bool active) {
         _gaming = _video.start(this);
         // The full refresh before a game loaded the panel's own VCOM, and the
         // next one after it loads that again: this lasts only for the game.
-        if (_gaming && _gameVcomSteps && _panelInfo.optionsRead) {
-            const uint8_t code = InkBoyDrive::vcomCode(_panelInfo.options[1], _gameVcomSteps);
+        const uint8_t panelVcom = _panelInfo.options[1];
+        const uint8_t code = InkBoyDrive::gameVcomCode(panelVcom, _gameVcomSteps);
+        if (_gaming && _panelInfo.optionsRead && code != panelVcom) {
             gameCommandByte<0x2C>(code);
             Serial.printf("StickyDisplay: game VCOM %.2f V (panel %.2f V)\n", InkBoyDrive::vcomVolts(code),
-                          InkBoyDrive::vcomVolts(_panelInfo.options[1]));
+                          InkBoyDrive::vcomVolts(panelVcom));
         }
     } else {
         _video.stop();

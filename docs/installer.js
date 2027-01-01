@@ -2,7 +2,7 @@ const ESPTOOL_MODULE_URL = 'https://unpkg.com/esptool-js@0.6.1/bundle.js';
 // The ESP32-S31 (Metalio) needs esptool-js 0.7; the other boards keep the
 // version they were tested with.
 const ESPTOOL_S31_MODULE_URL = 'https://unpkg.com/esptool-js@0.7.1/bundle.js';
-const RELEASE_VERSION = '1.5.9';
+const RELEASE_VERSION = '1.6.0';
 // Only USB serial chips found on ESP32 boards appear in the port picker:
 // Espressif native USB (Book32, LILYGO), WCH CH34x (the Sticky), Silicon
 // Labs CP210x and FTDI. Without filters Linux lists every /dev/ttyS* port.
@@ -63,8 +63,8 @@ const profiles = {
     name: 'Metalio E-INK4 Plus — 4.7 inch',
     manifest: `manifest-metalio-update-v${RELEASE_VERSION}.json`,
     flashSize: '16MB',
-    description: 'InkDeck for the Pockeink Metalio E-INK4 Plus: eReader, Todo, Klipper, Settings, a Music player for MP3s, and Inkade for Game Boy, Game Boy Color, NES and Arduboy, played with a Bluetooth LE gamepad. Music and game sound play through the speaker or Bluetooth earbuds. This replaces the stock firmware: back it up first if you may want it back.',
-    after: 'Open Settings for Wi-Fi, the front light, sound and the buttons. Pair a Bluetooth LE gamepad and Bluetooth earbuds in Settings > Bluetooth. Upload MP3 files through the Music web tab, or copy them into /music on the MicroSD card. Upload your own legally obtained ROMs through the Game ROMs web tab, or copy them into /roms on a FAT32 MicroSD card.'
+    description: 'InkDeck for the Pockeink Metalio E-INK4 Plus: eReader, Todo, Klipper, Settings, a Music player for MP3s and FLACs, and Inkade for Game Boy, Game Boy Color, NES and Arduboy, played with a Bluetooth LE gamepad. Music and game sound play through the speaker or Bluetooth earbuds. This replaces the stock firmware: back it up first if you may want it back.',
+    after: 'Open Settings for Wi-Fi, the front light, sound and the buttons. Pair a Bluetooth LE gamepad and Bluetooth earbuds in Settings > Bluetooth. Upload MP3 or FLAC files through the Music web tab, or copy them into /music on the MicroSD card. Upload your own legally obtained ROMs through the Game ROMs web tab, or copy them into /roms on a FAT32 MicroSD card.'
   }
 };
 

@@ -7,7 +7,7 @@
 #include <atomic>
 #include <vector>
 
-// A small MP3 player for the Metalio: plays .mp3 files from the card's
+// A small player for the Metalio: plays .mp3 and .flac files from the card's
 // /music folder (or the card's top folder) through the audio chip, so to
 // Bluetooth earbuds when they are connected (Settings > Bluetooth audio),
 // otherwise to the speaker. Output is the chip's 16 kHz, mono.
@@ -22,6 +22,9 @@ public:
     void draw() override;
     void forceRedraw() override;
     bool allowsIdleCpu() override { return !_playing.load(); }
+    // By the name's ending.
+    static bool isSong(const String& name);
+    static bool isFlac(const String& name);
     // Diagnostics: what the decode task is doing (for a stuck main loop).
     static const char* decodeStage();
 
@@ -64,7 +67,7 @@ private:
     std::atomic<int> _requestIndex{-1};
     std::atomic<uint32_t> _requestSeq{0};
     std::atomic<int> _playingIndex{-1};
-    std::atomic<bool> _playing{false}, _paused{false}, _finished{false}, _failed{false}, _quit{false}, _taskDone{true};
+    std::atomic<bool> _playing{false}, _paused{false}, _finished{false}, _failed{false}, _unplayable{false}, _quit{false}, _taskDone{true};
     std::atomic<uint32_t> _elapsedMs{0}, _bitrate{0}, _sampleRate{0};
     std::atomic<uint32_t> _underruns{0};
     TaskHandle_t _task = nullptr;

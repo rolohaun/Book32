@@ -414,7 +414,7 @@ async function performUpdate() {
     alert("Update started. The device will reboot when complete. This page will stop responding during the update.");
 }
 
-// === Metalio Music app: MP3s in /music ===
+// === Metalio Music app: MP3s and FLACs in /music ===
 function updateMusicControls() {
     document.getElementById('music-file').disabled = musicBusy;
     document.getElementById('music-upload-button').disabled = musicBusy;
@@ -431,10 +431,10 @@ async function fetchMusic() {
         const data = await response.json();
         list.replaceChildren();
         const songs = (data.songs || []).sort((a, b) => a.name.localeCompare(b.name));
-        if (!songs.length) list.textContent = 'No songs yet. Upload some MP3 files.';
+        if (!songs.length) list.textContent = 'No songs yet. Upload some MP3 or FLAC files.';
         for (const song of songs) {
             const row = document.createElement('div'); row.className = 'rom-row';
-            const name = document.createElement('span'); name.textContent = song.name.replace(/\.mp3$/i, '');
+            const name = document.createElement('span'); name.textContent = song.name.replace(/\.(mp3|flac)$/i, '');
             const size = document.createElement('small'); size.textContent = formatFileSize(song.size);
             const actions = document.createElement('div'); actions.className = 'rom-actions';
             const remove = document.createElement('button');
@@ -468,7 +468,7 @@ async function deleteMusic(name) {
 function uploadOneSong(file, onProgress) {
     return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/books/upload?dir=music'); xhr.timeout = 600000;
+        xhr.open('POST', '/api/books/upload?dir=music'); xhr.timeout = 1800000;  // a FLAC album track can be 200 MB
         xhr.upload.onprogress = event => { if (event.lengthComputable) onProgress(event.loaded / event.total); };
         xhr.onload = () => xhr.status === 200 ? resolve() : reject(new Error(xhr.responseText || `Upload failed (${xhr.status})`));
         xhr.onerror = () => reject(new Error('Connection lost'));
@@ -482,8 +482,8 @@ async function uploadMusic() {
     const input = document.getElementById('music-file');
     const status = document.getElementById('music-status');
     const progress = document.getElementById('music-progress');
-    const files = [...input.files].filter(f => /\.mp3$/i.test(f.name));
-    if (!files.length) { status.textContent = 'Choose one or more .mp3 files first.'; status.style.color = 'var(--danger)'; return; }
+    const files = [...input.files].filter(f => /\.(mp3|flac)$/i.test(f.name));
+    if (!files.length) { status.textContent = 'Choose one or more .mp3 or .flac files first.'; status.style.color = 'var(--danger)'; return; }
     musicBusy = true; updateMusicControls();
     progress.value = 0; progress.classList.remove('hidden');
     const total = files.reduce((sum, f) => sum + f.size, 0);

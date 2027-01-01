@@ -48,10 +48,16 @@ int32_t* s_toneBuffer = nullptr;
 // (covers the 33 ms batches of two frames at 30 fps); the producer nudges
 // its output rate by 0.5% to keep the fill between LOW and HIGH (clock
 // drift), and drops what would pass STREAM_CAP (latency bound).
-constexpr uint32_t RING_SIZE = 8192, RING_MASK = RING_SIZE - 1;  // room for the music player's 70 ms
+constexpr uint32_t RING_SIZE = 8192, RING_MASK = RING_SIZE - 1;  // room for the music player's 200 ms
 // Fill target 720 (45 ms: frames arrive in bursts of 2-3 per 37 ms scan);
 // playback (re)starts at 400 (25 ms).
 constexpr uint32_t STREAM_PREFILL = 400, STREAM_LOW = 480, STREAM_HIGH = 960, STREAM_CAP = 1800;
+// A producer that paces itself (exactRate) may queue more: it waits for room
+// instead, and dropping its samples would make the song run fast.
+// It also starts with more queued (50 ms): a song's first blocks take longer.
+constexpr uint32_t STREAM_CAP_EXACT = 6000, STREAM_PREFILL_EXACT = 800;
+uint32_t s_streamCap = STREAM_CAP;  // stream() only
+std::atomic<uint32_t> s_streamPrefill{STREAM_PREFILL};
 constexpr uint32_t STREAM_TIMEOUT_MS = 250;
 int16_t* s_ring = nullptr;
 std::atomic<uint32_t> s_head{0}, s_tail{0};
@@ -127,7 +133,7 @@ void soundTask(void*) {
         uint32_t tail = s_tail.load();
         if (streaming) {
             const uint32_t available = s_head.load() - tail;
-            if (!primed && available >= STREAM_PREFILL) primed = true;
+            if (!primed && available >= s_streamPrefill.load()) primed = true;
             if (primed) {
                 n = min<uint32_t>(available, TONE_FRAMES);
                 if (n < TONE_FRAMES) { primed = false; ++s_underruns; }  // the rest silent
@@ -196,7 +202,7 @@ inline void pushSample(int32_t x, uint32_t& head, uint32_t& fill) {
     s_rs.dcOut = y;
     if (y > 32767) y = 32767;
     else if (y < -32768) y = -32768;
-    if (fill >= STREAM_CAP) { ++s_droppedSamples; return; }
+    if (fill >= s_streamCap) { ++s_droppedSamples; return; }
     s_ring[head & RING_MASK] = int16_t(y);
     ++head;
     ++fill;
@@ -621,6 +627,8 @@ void stream(const int16_t* mono, size_t frames, unsigned rate, uint8_t volume, b
     if (!soundTaskReady()) { refuse(8, "sound task or its DMA buffer could not be made (internal RAM)"); return; }
     s_streamVolume = min<uint8_t>(volume, 100);
     s_streamAt = millis();
+    s_streamCap = exactRate ? STREAM_CAP_EXACT : STREAM_CAP;
+    s_streamPrefill = exactRate ? STREAM_PREFILL_EXACT : STREAM_PREFILL;
     const bool starting = !s_streaming.load();
     if (starting || rate != s_rs.rate) {
         s_rs = Resampler();

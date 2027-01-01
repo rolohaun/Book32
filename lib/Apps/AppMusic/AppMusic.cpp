@@ -23,6 +23,13 @@
 #define MINIMP3_NO_SIMD
 #include "minimp3.h"
 
+#define DR_FLAC_IMPLEMENTATION
+#define DR_FLAC_NO_STDIO
+#define DR_FLAC_NO_OGG
+#define DR_FLAC_NO_SIMD
+#include "dr_flac.h"
+#include "FlacSong.h"
+
 const uint8_t* AppMusic::getIconImage() { return icon_music_160x160; }
 
 
@@ -30,7 +37,10 @@ namespace {
 // Samples queued before we wait: ~70 ms at the output rate (16 kHz, on the
 // speaker and to earbuds; MetalioAudio::outputRate()).
 constexpr uint32_t BUFFER_MS = 70;
-constexpr size_t IN_SIZE = 16384;      // MP3 read buffer
+// FLAC decodes a whole block at a time, usually 4096 samples (93 ms at
+// 44.1 kHz): more is queued, so the block after has time to decode.
+constexpr uint32_t FLAC_BUFFER_MS = 200;
+constexpr size_t IN_SIZE = 16384;      // file read buffer
 std::atomic<uint8_t> s_volume{60};
 std::atomic<const char*> s_stage{"not running"};
 
@@ -127,10 +137,16 @@ void skipId3(File& f) {
     }
 }
 
+// dr_flac's memory, about 40 KB for most songs: in PSRAM like the rest.
+const drflac_allocation_callbacks FLAC_MEMORY = {
+    nullptr,
+    [](size_t bytes, void*) -> void* { return psramAlloc(bytes); },
+    [](void* p, size_t bytes, void*) -> void* { return heap_caps_realloc(p, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); },
+    [](void* p, void*) { free(p); }};
+
 String baseName(const String& path) {
     String name = path.substring(path.lastIndexOf('/') + 1);
-    if (name.length() > 4 && name.substring(name.length() - 4).equalsIgnoreCase(".mp3"))
-        name.remove(name.length() - 4);
+    if (AppMusic::isSong(name)) name.remove(name.lastIndexOf('.'));
     return name;
 }
 
@@ -166,6 +182,14 @@ int buttonsTop() { return Ui::s(160); }
 enum Button { BTN_UP, BTN_PREV, BTN_PLAY, BTN_NEXT, BTN_DOWN, BTN_COUNT };
 const char* const PREFS = "music";
 }  // namespace
+
+bool AppMusic::isFlac(const String& name) {
+    return name.length() > 5 && name.substring(name.length() - 5).equalsIgnoreCase(".flac");
+}
+
+bool AppMusic::isSong(const String& name) {
+    return isFlac(name) || (name.length() > 4 && name.substring(name.length() - 4).equalsIgnoreCase(".mp3"));
+}
 
 // --- App lifecycle ------------------------------------------------------------
 
@@ -235,7 +259,7 @@ void AppMusic::scanFiles() {
             if (f.isDirectory()) continue;
             String name = f.name();
             if (name.startsWith(".")) continue;  // macOS "._" files
-            if (name.length() > 4 && name.substring(name.length() - 4).equalsIgnoreCase(".mp3")) {
+            if (isSong(name)) {
                 String path = String(dir);
                 if (!path.endsWith("/")) path += "/";
                 _files.push_back(path + name.substring(name.lastIndexOf('/') + 1));
@@ -247,7 +271,7 @@ void AppMusic::scanFiles() {
     std::sort(_files.begin(), _files.end(), [](const String& a, const String& b) {
         return baseName(a).compareTo(baseName(b)) < 0;  // case-sensitive is fine for a test app
     });
-    Serial.printf("Music: %u MP3 files\n", unsigned(_files.size()));
+    Serial.printf("Music: %u songs\n", unsigned(_files.size()));
 }
 
 void AppMusic::play(int index) {
@@ -355,7 +379,7 @@ void AppMusic::update() {
     }
     if (_failed.exchange(false)) {
         _playingIndex = -1; _current = -1; _orderPos = -1;
-        _message = "Could not read the song from the card";
+        _message = _unplayable.exchange(false) ? "This FLAC file cannot be played" : "Could not read the song from the card";
         _needsRedraw = true; _panelOnly = false;
     }
     if (_finished.exchange(false)) {
@@ -496,8 +520,8 @@ void AppMusic::drawScreen(bool panelOnly) {
                            AppHeader::height() + Ui::s(32), small, GxEPD_BLACK);
             const int rows = std::max(1, (panelTop - listTop()) / rowHeight());
             if (_files.empty()) {
-                fonts.drawText(display, "No MP3 files found.", pad, listTop() + Ui::s(36), body, GxEPD_BLACK);
-                fonts.drawText(display, "Copy .mp3 files to a /music folder", pad, listTop() + Ui::s(72), small, GxEPD_BLACK);
+                fonts.drawText(display, "No songs found.", pad, listTop() + Ui::s(36), body, GxEPD_BLACK);
+                fonts.drawText(display, "Copy .mp3 or .flac files to a /music folder", pad, listTop() + Ui::s(72), small, GxEPD_BLACK);
                 fonts.drawText(display, "on the SD card, then reopen Music.", pad, listTop() + Ui::s(100), small, GxEPD_BLACK);
             }
             for (int r = 0; r < rows && _top + r < int(_files.size()); ++r) {
@@ -589,17 +613,21 @@ void AppMusic::decodeLoop() {
     auto* pcm = static_cast<int16_t*>(psramAlloc(MINIMP3_MAX_SAMPLES_PER_FRAME * sizeof(int16_t)));
     constexpr size_t OUT_MAX = 4096;  // one MP3 frame at the output rate, even from 8 kHz MP3s
     auto* out = static_cast<int16_t*>(psramAlloc(OUT_MAX * sizeof(int16_t)));
+    constexpr size_t MONO_MAX = 1152;  // FLAC samples a turn, as many as an MP3 frame
+    auto* mono = static_cast<int16_t*>(psramAlloc(MONO_MAX * sizeof(int16_t)));
     Resampler rs;
-    if (!dec || !in || !pcm || !out || !rs.begin()) {
+    if (!dec || !in || !pcm || !out || !mono || !rs.begin()) {
         Serial.println("Music: no memory for the decoder");
-        free(dec); free(in); free(pcm); free(out); rs.end();
+        free(dec); free(in); free(pcm); free(out); free(mono); rs.end();
         return;
     }
     File file;
+    FlacSong<File> flac;  // open while the song is a FLAC; it reads `file` through `in`
     size_t inLen = 0;
     bool eof = false;
     uint32_t seq = _requestSeq.load();
-    uint64_t decoded = 0;
+    uint64_t decoded = 0, decodeUs = 0;
+    uint32_t dry = 0, lost = 0;  // in this song: times the output ran dry, samples it had no room for
     uint32_t started = 0, framesTotal = 0;
     int readErrors = 0;
 
@@ -608,19 +636,34 @@ void AppMusic::decodeLoop() {
         if (want != seq) {
             seq = want;
             s_stage = "opening the song";
+            flac.close();
             if (file) file.close();
             MetalioAudio::streamStop();
             const int index = _requestIndex.load();
             inLen = 0;
             eof = false;
             decoded = 0;
+            decodeUs = 0;
+            dry = lost = 0;
             framesTotal = 0;
             readErrors = 0;
             _elapsedMs = 0;
             _bitrate = 0;
             if (index >= 0 && index < int(_files.size())) file = EbookFS.open(_files[index], FILE_READ);
+            if (file && isFlac(_files[index])) {
+                if (!flac.open(file, in, IN_SIZE, &FLAC_MEMORY, [] { vTaskDelay(pdMS_TO_TICKS(50)); })) {
+                    Serial.printf("Music: not a FLAC file that can be played: %s\n", _files[index].c_str());
+                    file.close();
+                    _playing = false;
+                    _unplayable = true;
+                    _failed = true;
+                    continue;
+                }
+                _bitrate = flac.kbps();
+                _sampleRate = flac.fileRate();
+            }
             if (file) {
-                skipId3(file);
+                if (!flac.isOpen()) skipId3(file);
                 mp3dec_init(dec);
                 rs.reset();
                 _playingIndex = index;
@@ -639,9 +682,41 @@ void AppMusic::decodeLoop() {
 
         uint32_t underruns, dropped, buffered;
         MetalioAudio::streamStats(underruns, dropped, buffered);
-        if (MetalioAudio::streaming()) _underruns += underruns;
+        if (MetalioAudio::streaming()) { _underruns += underruns; dry += underruns; lost += dropped; }
         const unsigned outRate = MetalioAudio::outputRate();
-        if (buffered > outRate * BUFFER_MS / 1000) { vTaskDelay(pdMS_TO_TICKS(8)); continue; }
+        const uint32_t bufferMs = flac.isOpen() ? FLAC_BUFFER_MS : BUFFER_MS;
+        if (buffered > outRate * bufferMs / 1000) { vTaskDelay(pdMS_TO_TICKS(8)); continue; }
+
+        if (flac.isOpen()) {
+            s_stage = "decoding";
+            const uint32_t from = micros();
+            const size_t samples = flac.read(mono, MONO_MAX, pcm, MINIMP3_MAX_SAMPLES_PER_FRAME);
+            decodeUs += micros() - from;
+            if (samples) {
+                s_stage = "resampling";
+                const size_t n = rs.process(mono, samples, flac.rate(), outRate, out, OUT_MAX);
+                s_stage = "sending";
+                if (n) MetalioAudio::stream(out, n, outRate, std::max<uint8_t>(1, s_volume.load()), true);
+                decoded += samples;
+                ++framesTotal;
+                _elapsedMs = uint32_t(decoded * 1000 / flac.rate());
+                vTaskDelay(1);  // the main loop's turn, as below
+                continue;
+            }
+            const bool failed = flac.readFailed();
+            // Let what is queued play out: the next song clears the queue.
+            if (!failed && MetalioAudio::streaming() && buffered > outRate / 50) { vTaskDelay(pdMS_TO_TICKS(8)); continue; }
+            Serial.printf("Music: FLAC %s after %u ms of sound, %u ms reading and decoding, played in %u ms, %u underruns, %u samples dropped\n",
+                          failed ? "stopped, the card cannot be read," : "done", unsigned(_elapsedMs.load()),
+                          unsigned(decodeUs / 1000), unsigned(millis() - started), unsigned(dry), unsigned(lost));
+            flac.close();
+            file.close();
+            if (failed) MetalioAudio::streamStop();
+            _playing = false;
+            if (failed) _failed = true;
+            else _finished = true;
+            continue;
+        }
 
         if (!eof && inLen < IN_SIZE / 2) {
             s_stage = "reading the card";
@@ -697,9 +772,10 @@ void AppMusic::decodeLoop() {
             }
         }
     }
+    flac.close();
     if (file) file.close();
     MetalioAudio::streamStop();
     rs.end();
-    free(dec); free(in); free(pcm); free(out);
+    free(dec); free(in); free(pcm); free(out); free(mono);
 }
 #endif

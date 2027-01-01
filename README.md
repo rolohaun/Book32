@@ -37,7 +37,7 @@ not updated with the ESP32 releases.
   Color and Arduboy on all three, plus NES on the LILYGO and Metalio. On the
   Metalio, games play with a Bluetooth gamepad and have sound, through the
   speaker or Bluetooth earbuds. No games are included.
-- **Music player** (Metalio): MP3 files from the MicroSD card, played through
+- **Music player** (Metalio): MP3 and FLAC files from the MicroSD card, played through
   the speaker or Bluetooth earbuds or a Bluetooth speaker. Upload songs on the
   web interface's Music tab.
 - **Klipper monitor** for 3D printers on your network.
@@ -111,7 +111,7 @@ settings.
 - **Settings > Bluetooth** pairs a gamepad and Bluetooth earbuds or a
   Bluetooth speaker. With earbuds connected, music and game sound go to them;
   otherwise to the speaker.
-- **Music** plays the MP3 files in the MicroSD card's `/music` folder (upload
+- **Music** plays the MP3 and FLAC files in the MicroSD card's `/music` folder (upload
   them on the web interface's Music tab, or copy them to the card). **Shuffle**
   and **Repeat** (all songs, or one song) are below the song's name. The volume
   buttons change the volume; taking the earbuds out pauses the song.

@@ -273,3 +273,11 @@ https://github.com/lieff/minimp3
 
 Its authors have dedicated it to the public domain under Creative Commons
 CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/
+
+## dr_flac (Music app, Metalio target)
+
+The Music app decodes FLAC files with David Reid's dr_flac 0.13.4
+(`lib/Apps/AppMusic/dr_flac.h`, unmodified): https://github.com/mackron/dr_libs
+
+It is offered as public domain (Unlicense) or MIT No Attribution; both texts
+are at the end of that file.

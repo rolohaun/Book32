@@ -24,6 +24,7 @@
 #include "LilygoControls.h"
 #if defined(BOARD_METALIO_EINK4_PLUS)
 #include "MetalioControls.h"
+#include "../Apps/AppMusic/AppMusic.h"
 #endif
 #include "../Book32_Core/GamepadMgr.h"
 #include "../Book32_Core/AppSelection.h"
@@ -502,7 +503,7 @@ static String bookUploadOriginal;
 static bool bookUploadFailed = false;  // A write failed: answer with an error
 static bool bookUploadDone = false;
 static bool bookUploadLeased = false;
-static bool bookUploadMusic = false;  // ?dir=music: an MP3 for the Music app (Metalio)
+static bool bookUploadMusic = false;  // ?dir=music: a song for the Music app (Metalio)
 // Network packets are about 1.4 KB; cards write far better in large blocks.
 static constexpr size_t BOOK_UPLOAD_BLOCK = 64 * 1024;
 static uint8_t* bookUploadBlock = nullptr;
@@ -599,7 +600,7 @@ void WebMgr::setupEndpoints() {
 #endif
 #if defined(BOARD_METALIO_EINK4_PLUS)
         doc["metalioControls"] = true;  // light warmth, touch sound and seven keys
-        // The Music app, when it is installed: MP3 uploads to /music.
+        // The Music app, when it is installed: MP3 and FLAC uploads to /music.
         doc["music"] = AppSelection::getInstance().enabled(AppSelection::MUSIC);
 #endif
 #if BOOK32_HAS_PAGE_BOOKS
@@ -786,8 +787,7 @@ void WebMgr::setupEndpoints() {
             for (File file = root.openNextFile(); file; file = root.openNextFile()) {
                 String name = file.name();
                 name = name.substring(name.lastIndexOf('/') + 1);
-                if (!file.isDirectory() && !name.startsWith(".") && name.length() > 4 &&
-                    name.substring(name.length() - 4).equalsIgnoreCase(".mp3")) {
+                if (!file.isDirectory() && !name.startsWith(".") && AppMusic::isSong(name)) {
                     JsonObject song = songs.createNestedObject();
                     song["name"] = name;
                     song["size"] = file.size();

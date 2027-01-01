@@ -48,7 +48,8 @@ def hashes(directory):
             for p in directory.rglob('*') if p.is_file()}
 
 before = hashes(stage)
-assets = ('index.html', 'script.js', 'style.css', 'pages.js', 'pdfjs/pdf.min.js.gz', 'pdfjs/pdf.worker.min.js.gz')
+assets = ('index.html', 'script.js', 'style.css', 'pages.js', 'pdfjs/pdf.min.js.gz', 'pdfjs/pdf.worker.min.js.gz',
+          'libarchive/libarchive.js.gz', 'libarchive/libarchive.wasm.gz')
 source = Path(__file__).resolve().parents[1] / 'data'
 for name in assets:
     (stage / name).parent.mkdir(parents=True, exist_ok=True)

@@ -286,8 +286,8 @@ async function fetchStatus() {
             pageBooksSupported = true;
             pageTarget = { width: data.pageWidth || 960, height: data.pageHeight || 1600 };
             document.querySelectorAll('.page-books-only').forEach((el) => el.classList.remove('hidden'));
-            document.getElementById('book-file').accept = '.epub,.pdf,.cbz,.zip,.ttf';
-            document.getElementById('upload-hint').textContent = 'Add EPUB books, PDFs, or manga and comics (CBZ). PDFs and comics are converted in this browser first.';
+            document.getElementById('book-file').accept = '.epub,.pdf,.cbz,.zip,.cbr,.rar,.cb7,.7z,.cbt,.ttf';
+            document.getElementById('upload-hint').textContent = 'Add EPUB books, PDFs, or manga and comics (CBZ, CBR, CB7 or CBT). PDFs and comics are converted in this browser first.';
         }
         if (data.lilygoControls === true) document.querySelectorAll('.lilygo-gray-only').forEach((el) => el.classList.remove('hidden'));
         const newlySupported = !lilygoControlsSupported && data.lilygoControls === true;
@@ -774,7 +774,7 @@ function uploadBook() {
         return;
     }
     if (!lowerName.endsWith('.epub') && !lowerName.endsWith('.ttf')) {
-        status.innerText = pageBooksSupported ? "Choose an EPUB, PDF, CBZ or ZIP file." : "Only .epub and .ttf files are supported.";
+        status.innerText = pageBooksSupported ? "Choose an EPUB, PDF, CBZ, CBR, CB7, CBT or ZIP file." : "Only .epub and .ttf files are supported.";
         status.style.color = "var(--danger)";
         return;
     }
@@ -795,7 +795,7 @@ async function convertAndUploadPageBook(file) {
     try {
         const converted = await PageBooks.convert(file, pageTarget, (done, total) => {
             progressBar.style.width = (total ? done * 100 / total : 0) + '%';
-            status.innerText = `Preparing pages... ${done} of ${total}`;
+            status.innerText = total ? `Preparing pages... ${done} of ${total}` : `Unpacking... ${done} pages`;
         });
         sendBook(converted, `${converted.name} (${Math.round(converted.size / 1048576)} MB)`);
     } catch (e) {

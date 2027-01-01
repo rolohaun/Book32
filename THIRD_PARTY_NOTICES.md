@@ -123,6 +123,76 @@ Copyright Mozilla Foundation. PDF.js is distributed under the Apache License
 2.0. Its complete license text and source are available in the linked upstream
 repository; the license notice is kept at the top of each file.
 
+## libarchive (CBR, CB7 and CBT in the web interface, Sticky, LILYGO and Metalio)
+
+The web interface unpacks RAR, 7z and tar comics with libarchive 3.7.7
+compiled to WebAssembly (`data/libarchive`, compressed), from the npm package
+libarchive-wasm 1.2.0: https://github.com/ofk/libarchive-wasm. Its source and
+build script are in that repository; the files are unmodified. The RAR readers
+are libarchive's own, not RARLAB's unRAR code.
+
+libarchive (https://github.com/libarchive/libarchive):
+
+```
+Copyright (c) 2003-2018 <author(s)>
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer
+   in this position and unchanged.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR(S) ``AS IS'' AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+IN NO EVENT SHALL THE AUTHOR(S) BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+Parts of it are also under a 3-clause University of California license; see
+`COPYING` in its source. The build script links zlib 1.3.1 (zlib license),
+bzip2 1.0.8 (bzip2 license), liblzma from XZ Utils 5.6.4 (0BSD) and OpenSSL
+3.4.1 (Apache License 2.0).
+
+libarchive-wasm:
+
+```
+MIT License
+
+Copyright (c) 2021 ofk
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+The small archives in `test/page_books` are test files from libarchive-wasm,
+under the same license.
+
 ## esptool-js
 
 The InkDeck browser installer uses Espressif's `esptool-js` Web Serial flasher:

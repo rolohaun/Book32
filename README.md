@@ -32,7 +32,7 @@ not updated with the ESP32 releases.
 
 - **eReader** for EPUB books, with illustrations, cover thumbnails and saved
   reading position. On the Sticky, LILYGO and Metalio it also shows **PDFs and
-  manga or comics (CBZ)**, with pinch to zoom.
+  manga or comics (CBZ, CBR, CB7 and CBT)**, with pinch to zoom.
 - **Inkade** game player (Sticky, LILYGO and Metalio): Game Boy, Game Boy
   Color and Arduboy on all three, plus NES on the LILYGO and Metalio. On the
   Metalio, games play with a Bluetooth gamepad and have sound, through the
@@ -127,12 +127,15 @@ InkDeck uses only Bluetooth LE on the Metalio's ESP32-S31. The 8BitDo Ultimate 2
 
 **PDFs and manga (Sticky, LILYGO and Metalio)**
 
-Upload a PDF, CBZ or ZIP of page images in the web interface. Your browser
+Upload a PDF, or a comic as a CBZ, CBR, CB7 or CBT (or a plain ZIP, RAR or 7z of
+page images), in the web interface. Your browser
 turns it into pages sized for the device before uploading, so any PDF works,
 including scanned ones, and so do pages in WebP or progressive JPEG. Converting
 needs no internet; only PDFs with non-embedded Asian fonts fetch extra
 character data. A CBZ copied straight to the MicroSD card also opens if its
-pages are plain JPEG or PNG.
+pages are plain JPEG or PNG; the other formats have to be uploaded. Password
+protected archives, and RARs made as "solid" archives by WinRAR 4 or older,
+can't be opened.
 
 - Pinch to zoom (up to 4x), drag to move around a zoomed page, swipe to turn
   the page.
